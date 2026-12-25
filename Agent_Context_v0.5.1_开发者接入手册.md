@@ -1,4 +1,4 @@
-# Agent Context SDK v0.5.0：开发者接入手册
+# Agent Context SDK v0.5.1：开发者接入手册
 
 **目标读者：** 将 SDK 集成到现有 Python Agent 的开发者。
 
@@ -35,8 +35,13 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ### 3.2 Wheel 安装
 
 ```powershell
-python -m pip install .\wheels\agent_context-0.5.0-py3-none-any.whl
+# 在项目源码根目录执行，先构建 wheel
+python -m pip install --upgrade build
+python -m build --wheel
+python -m pip install .\dist\agent_context-0.5.1-py3-none-any.whl
 ```
+
+如果只是本地开发或验证，优先使用 §3.1 的 editable 安装方式。源码 ZIP 默认不附带预构建 wheel；`dist/` 是执行构建命令后生成的目录。
 
 按需安装 extras：
 
@@ -53,7 +58,7 @@ Wheel 是 SDK 的安装分发包，不是运行程序。第三方依赖仍需按
 python -c "import agent_context; print(agent_context.__version__)"
 ```
 
-预期版本为 `0.5.0`。
+预期版本为 `0.5.1`。
 
 ## 4. 数据库和 Migration
 
@@ -184,10 +189,13 @@ async def main():
         session = await engine.get_or_create_session(user_id="u-1", agent_id="my-agent")
         run = await session.start_run(input_text="Hello")
         recorder = ContextGraphRecorder(run)
-        tracked = recorder.wrap_node("answer_question", node_type="Answer")
+
+        @recorder.wrap_node("answer_question", node_type="Answer")
+        async def tracked_answer_question(state: State):
+            return await answer_question(state)
 
         graph = StateGraph(State)
-        graph.add_node("answer_question", tracked)
+        graph.add_node("answer_question", tracked_answer_question)
         graph.add_edge(START, "answer_question")
         graph.add_edge("answer_question", END)
         app = graph.compile()
@@ -243,7 +251,7 @@ callable 由宿主应用实现，可同步或异步。模型供应商、数据�
 
 `validate_read_query()` 提供基础只读校验：限制单条 SELECT/WITH、拒绝常见写操作；安装 SQLGlot 时进行结构解析；提供 schema 时校验支持范围内的表/列。
 
-它不是数据库安全边界。复杂 CTE/嵌套查询可能采取保守拒绝策略。生产必须使用只读 DB 账号、statement timeout、资源限制和审计。
+它不是数据库安全边界。对于 CTE/嵌套 SELECT，当前版本会执行语句结构与只读操作检查，但暂不执行完整的跨作用域列名校验；因此这类查询不能依赖 SDK 的 schema 校验发现所有未知列。生产必须使用只读 DB 账号、statement timeout、资源限制和审计。
 
 ## 11. 查询轨迹与报告
 
@@ -275,7 +283,9 @@ await run.tracker.record_event(
 )
 ```
 
-相同 Run、相同 key、相同 payload 会返回原事件；同 key 不同 payload 会产生冲突。
+相同 Run、相同 key、相同 event type、相同 node_id 和相同 payload 会返回原事件；同 key 对应的事件类型、节点或 payload 不同会产生冲突。幂等指纹包含 `event_type`、`node_id` 和 `payload`。
+
+**写入生命周期：** Event、Node、Edge、Operation、Checkpoint 和 heartbeat 等写操作必须在 Run 进入 `COMPLETED`、`FAILED`、`CANCELLED` 或 `INTERRUPTED` 终态之前完成。终态后不能继续追加写入；当前版本即使使用相同幂等键重试，也不会绕过终态写入限制。建议将 `complete()` / `fail()` 放在所有记录与 checkpoint 操作之后。
 
 ```python
 replay = await run.navigator.replay_events(
@@ -283,6 +293,9 @@ replay = await run.navigator.replay_events(
     reducer=lambda state, event: {"count": state["count"] + 1},
     after_sequence=0,
 )
+restored_state = replay["state"]
+print(restored_state)
+print("Applied events:", replay["applied_event_count"])
 ```
 
 Reducer 只做纯状态计算。事件序号不连续会抛出 `EventReplayError`。

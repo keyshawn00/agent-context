@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from typing import Any, Callable, TypedDict
 
 from .langgraph import END, START, ContextGraphRecorder, StateGraph
@@ -25,6 +26,9 @@ class Text2SQLState(TypedDict, total=False):
     rows: list[dict[str, Any]]
     answer: str
     context_last_node_id: str | None
+
+
+logger = logging.getLogger(__name__)
 
 
 class SQLValidationError(ValueError):
@@ -203,10 +207,15 @@ async def run_text2sql(
     except BaseException as exc:
         if context_run is not None:
             # Do not turn task cancellation into a normal failure status.
-            if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
-                await context_run.interrupt()
-            else:
-                await context_run.fail(error=f"{type(exc).__name__}: {exc}")
+            try:
+                if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                    await context_run.interrupt()
+                else:
+                    await context_run.fail(error=f"{type(exc).__name__}: {exc}")
+            except Exception:
+                # Do not replace the graph's original exception with a secondary
+                # terminal-state or persistence error.
+                logger.exception("Could not persist Text2SQL Run failure status")
         raise
 
 

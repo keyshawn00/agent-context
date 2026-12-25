@@ -5,6 +5,7 @@ Install with: pip install -e ".[integrations]"
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from functools import wraps
 from typing import Any, TypeVar
@@ -18,6 +19,9 @@ except ImportError as exc:  # pragma: no cover - depends on optional extra
         "LangGraph integration requires the optional dependencies. "
         'Install them with: pip install "agent-context[integrations]"'
     ) from exc
+
+
+logger = logging.getLogger(__name__)
 
 
 StateT = TypeVar("StateT", bound=Mapping[str, Any])
@@ -78,9 +82,20 @@ class ContextGraphRecorder:
                             f"LangGraph node '{node_name}' must return a mapping or None; "
                             f"got {type(result).__name__}"
                         )
-                except BaseException:
-                    # Preserve cancellation semantics while recording failure.
-                    await self.run.tracker.update_node(node["id"], status=NodeStatus.FAILED)
+                except BaseException as exc:
+                    # Preserve the original node exception even if the Run became
+                    # terminal (for example, stale-run recovery won the race).
+                    try:
+                        await self.run.tracker.patch_node_payload(
+                            node["id"],
+                            {"error": f"{type(exc).__name__}: {exc}"},
+                            status=NodeStatus.FAILED,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Could not persist LangGraph node failure for node %s",
+                            node["id"],
+                        )
                     raise
                 await self.run.tracker.update_node(node["id"], status=NodeStatus.COMPLETED)
                 updates[self.state_key] = node["id"]

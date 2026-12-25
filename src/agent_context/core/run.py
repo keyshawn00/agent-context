@@ -1,5 +1,5 @@
 from sqlalchemy import update
-from agent_context.persistence.models import RunORM, EventORM
+from agent_context.persistence.models import RunORM, EventORM, NodeORM
 from .utils import new_id, utc_now
 from .enums import RunStatus
 from .tracker import Tracker
@@ -84,6 +84,13 @@ class AgentRun:
                         raise ValueError(f"Run not found: {self.id}")
                     raise ValueError(f"Run is already terminal: {existing.status}")
 
+                # A terminal Run cannot be recovered again. Ensure no child node
+                # remains visibly RUNNING after the Run has closed.
+                await db.execute(
+                    update(NodeORM)
+                    .where(NodeORM.run_id == self.id, NodeORM.status == "RUNNING")
+                    .values(status="INTERRUPTED", updated_at=now)
+                )
                 db.add(EventORM(
                     id=new_id(), run_id=self.id, node_id=None,
                     sequence=sequence, event_type=f"RUN_{status.value}",

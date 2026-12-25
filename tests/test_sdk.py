@@ -919,3 +919,23 @@ asyncio.run(main())
         assert unresolved[0]["operation_type"] == "SEND_ORDER_EMAIL"
     finally:
         await recovered_engine.close()
+
+
+@pytest.mark.asyncio
+async def test_explicit_run_terminal_transition_interrupts_running_nodes(tmp_path):
+    engine = await make_engine(tmp_path, "terminal-node-convergence.db")
+    try:
+        session = await engine.get_or_create_session(user_id="u1")
+        run = await session.start_run()
+        node = await run.tracker.add_node(
+            node_type="LongTask", status=NodeStatus.RUNNING,
+        )
+
+        await run.cancel()
+
+        saved_node = await run.navigator.get_node(node["id"])
+        assert saved_node["status"] == "INTERRUPTED"
+        assert await run.navigator.list_nodes(status="RUNNING") == []
+        assert (await run.navigator.get_trajectory())["events"][-1]["event_type"] == "RUN_CANCELLED"
+    finally:
+        await engine.close()

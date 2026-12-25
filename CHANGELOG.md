@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 - Reliability and integration corrections
+- Corrected LangGraph recorder usage in the developer guide and documented Run write-lifecycle constraints.
+- Fixed CANCELLED execution-report status mapping and converged active nodes when a Run enters a terminal state.
+- Preserved original workflow exceptions when best-effort Context status persistence fails; LangGraph node failures now record error details when persistence remains available.
+- Hardened SQL validation to ignore comments/string literals, reject SELECT INTO, and avoid rejecting structurally valid CTE/nested SELECT statements solely because schema-scope validation is not implemented.
+- Corrected wheel build/install instructions, Artifact capability wording, replay result usage, and test-count reporting.
+
 ## 0.4.2 - PostgreSQL concurrency and transaction verification
 - Expanded opt-in PostgreSQL integration coverage for concurrent event sequencing and idempotent writes.
 - Added PostgreSQL checks for idempotency conflicts, concurrent terminal Run transitions, and atomic rollback across Node/Edge/Event writes.
@@ -91,29 +98,3 @@
 
 - Added atomic event sequence allocation and terminal Run transitions.
 - Added transaction, concurrency, cycle, restart and migration consistency tests.
-
-## 0.3.4 - M2.2.1 stale-run detection
-
-- Added Run heartbeat timestamps and `AgentRun.heartbeat()`.
-- Added opt-in `ContextEngine.recover_stale_runs()` with atomic stale-run claiming.
-- Recovery marks active nodes and the Run as `INTERRUPTED` and appends ordered events.
-- Added Alembic migration `0002_run_heartbeat` and recovery/heartbeat tests.
-- Recovery does not automatically resume or replay business operations.
-
-## 0.5.0 - 2026-12-24
-
-### Added
-- Immutable `ContextConfig` with typed environment-variable loading and immediate validation.
-- Environment configuration for SQL echo and PostgreSQL connection-pool settings.
-- Idempotent `ContextEngine.initialize()` and `close()` lifecycle methods.
-- Async context-manager support for automatic initialization and pool disposal.
-- Lifecycle state properties (`is_initialized`, `is_closed`) and SDK lifecycle logging.
-- Tests for environment parsing, configuration validation, idempotent lifecycle, reinitialization, and exception-safe context-manager cleanup.
-
-### Changed
-- `ContextEngine` retains its existing constructor API while accepting a `ContextConfig` object.
-- README quick-start now demonstrates context-manager lifecycle management.
-
-### Compatibility
-- No database schema changes or Alembic migrations.
-- No changes to Tracker, Navigator, Run, Session, event, or persistence APIs.

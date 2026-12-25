@@ -32,6 +32,7 @@ def build_execution_report(
         "RUN_COMPLETED": "COMPLETED",
         "RUN_FAILED": "FAILED",
         "RUN_INTERRUPTED": "INTERRUPTED",
+        "RUN_CANCELLED": "CANCELLED",
     }.get(terminal_type, "IN_PROGRESS")
 
     repair_count = sum(

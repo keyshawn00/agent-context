@@ -44,3 +44,14 @@ def test_format_execution_report_is_readable_and_keeps_repeated_steps():
     assert "Final SQL" in rendered
     assert rendered.count("SQLValidation") == 1
     assert "Query returned 2 row(s)." in rendered
+
+
+def test_build_execution_report_maps_cancelled_run_status():
+    trajectory = sample_trajectory()
+    trajectory["events"][-1] = {
+        "sequence": 2,
+        "event_type": "RUN_CANCELLED",
+        "payload": {},
+    }
+    report = build_execution_report(trajectory)
+    assert report["status"] == "CANCELLED"

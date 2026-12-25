@@ -24,6 +24,49 @@ _FORBIDDEN = re.compile(
 )
 
 
+def _mask_sql_literals_and_comments(sql: str) -> str:
+    """Replace quoted literals and SQL comments with spaces for parser fallback.
+
+    This is intentionally a conservative lexical pass used only when SQLGlot is
+    unavailable. The full validation path relies on SQLGlot's parsed AST.
+    """
+    out = list(sql)
+    i, n = 0, len(sql)
+    while i < n:
+        if sql.startswith("--", i):
+            j = sql.find("\n", i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+        elif sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            j = n - 2 if j < 0 else j
+            for k in range(i, min(j + 2, n)):
+                out[k] = " "
+            i = min(j + 2, n)
+        elif sql[i] in "'\"`":
+            quote = sql[i]
+            j = i + 1
+            while j < n:
+                if sql[j] == quote:
+                    if j + 1 < n and sql[j + 1] == quote:
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                if sql[j] == "\\" and j + 1 < n:
+                    j += 2
+                else:
+                    j += 1
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
 def _schema_to_mapping(schema: str | Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """Convert ``table(col TYPE, ...)`` / CREATE TABLE snippets to SQLGlot schema."""
     if isinstance(schema, Mapping):
@@ -110,45 +153,63 @@ def validate_read_query(
     sql: str,
     schema: str | Mapping[str, Any] | None = None,
 ) -> tuple[bool, str | None]:
-    """Allow one SELECT/WITH statement and optionally validate referenced schema.
+    """Allow one read-only SELECT/WITH statement and optionally check columns.
 
-    Schema-aware validation checks table and column references for straightforward
-    SELECT queries. Complex CTE/subquery scope resolution is intentionally
-    conservative; use database-side validation and read-only credentials too.
+    SQLGlot is authoritative when installed: statement count, statement type,
+    prohibited operations and SELECT INTO are checked against the parsed AST,
+    so keywords/semicolons inside comments and string literals are harmless.
+    Schema-aware column checks currently cover simple SELECT scopes; CTEs and
+    nested SELECTs receive structural/read-only validation but skip column
+    resolution until full scope-aware analysis is available.
     """
-    statement = sql.strip()
-    if not statement:
+    if not isinstance(sql, str) or not sql.strip():
         return False, "SQL is empty"
-    if statement.endswith(";"):
-        statement = statement[:-1].rstrip()
-    if ";" in statement:
-        return False, "Only one SQL statement is allowed"
-    if not re.match(r"^(SELECT|WITH)\b", statement, flags=re.IGNORECASE):
-        return False, "Only SELECT or WITH queries are allowed"
-    if _FORBIDDEN.search(statement):
-        return False, "The query contains a prohibited SQL operation"
 
     if sqlglot is None:
+        masked = _mask_sql_literals_and_comments(sql).strip()
+        statements = [part for part in masked.split(";") if part.strip()]
+        if len(statements) != 1:
+            return False, "Only one SQL statement is allowed"
+        statement = statements[0].strip()
+        if not re.match(r"^(SELECT|WITH)\b", statement, flags=re.IGNORECASE):
+            return False, "Only SELECT or WITH queries are allowed"
+        if _FORBIDDEN.search(statement) or re.search(r"\bINTO\b", statement, re.I):
+            return False, "The query contains a prohibited SQL operation"
         if schema is not None:
             return False, "Schema-aware validation requires the optional 'sqlglot' dependency"
         return True, None
 
     try:
-        parsed = sqlglot.parse(statement)
+        parsed = sqlglot.parse(sql)
     except sqlglot.errors.ParseError as exc:
         return False, f"SQL parse error: {exc}"
-    if len(parsed) != 1 or parsed[0] is None:
+    parsed = [item for item in parsed if item is not None]
+    if len(parsed) != 1:
         return False, "Only one SQL statement is allowed"
     expression = parsed[0]
     if not isinstance(expression, exp.Select):
         return False, "Only SELECT or WITH queries are allowed"
 
+    # SELECT INTO can write files/tables in some dialects; reject explicitly.
+    into_type = getattr(exp, "Into", None)
+    if into_type is not None and expression.find(into_type):
+        return False, "SELECT INTO is not allowed"
+
+    forbidden_types = tuple(
+        cls for cls in (
+            getattr(exp, name, None)
+            for name in ("Insert", "Update", "Delete", "Create", "Drop", "Alter", "Command")
+        ) if isinstance(cls, type)
+    )
+    if forbidden_types and any(expression.find(cls) for cls in forbidden_types):
+        return False, "The query contains a prohibited SQL operation"
+
     if schema is not None:
-        if expression.find(exp.CTE) or len(list(expression.find_all(exp.Select))) > 1:
-            return False, "Schema-aware validation currently supports single-scope SELECT queries; CTEs and nested SELECTs are not yet validated"
-        schema_error = _validate_columns(expression, _schema_to_mapping(schema))
-        if schema_error:
-            return False, schema_error
+        has_complex_scope = bool(expression.find(exp.CTE)) or len(list(expression.find_all(exp.Select))) > 1
+        if not has_complex_scope:
+            schema_error = _validate_columns(expression, _schema_to_mapping(schema))
+            if schema_error:
+                return False, schema_error
     return True, None
 
 

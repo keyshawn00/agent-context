@@ -267,17 +267,18 @@ nodes in Agent Context.
 
 For a real application, build the graph with `build_text2sql_graph(...)` and call
 `run_text2sql(...)`. If a Context Run is supplied, graph nodes are recorded and the
-run is marked COMPLETED or FAILED. The runner also attaches the async LangChain
+run is marked COMPLETED, FAILED or INTERRUPTED. The runner also attaches the async LangChain
 callback handler so LLM and Tool calls can be captured when those components are used.
 
 ### SQL safety note
 
 The validator allows one SELECT/WITH statement, blocks common write/DDL operations,
-and uses SQLGlot (installed by the `integrations` extra) to check referenced table and
-column names against the schema text returned by `schema_provider`. The compact schema
-notation used by the demo is `sales(product_name TEXT, amount REAL)`. The schema check
-covers straightforward SELECT queries; complex CTE/subquery scope resolution remains
-conservative and is not a complete SQL authorization boundary. Production Text2SQL
+uses SQLGlot AST validation (when installed) to distinguish SQL syntax from comments
+and string literals, and checks referenced table/column names for straightforward
+SELECT scopes. CTEs and nested SELECTs receive structural/read-only checks but currently
+skip full cross-scope column resolution. `SELECT INTO` is rejected. The compact schema
+notation used by the demo is `sales(product_name TEXT, amount REAL)`. This is not a
+complete SQL authorization boundary. Production Text2SQL
 must also use database-level read-only credentials, query timeouts, row limits and
 table allowlists.
 
@@ -338,8 +339,9 @@ is intentionally not used as a replacement for versioned schema migrations.
 python -m pytest -v
 ```
 
-Core tests always run. LangGraph integration tests are skipped when the optional
-`integrations` extra is not installed.
+Core tests always run. The current repository does not yet include dedicated
+automated tests for `ContextGraphRecorder`; its LangGraph adapter examples have
+been smoke-tested manually. Install the optional `integrations` extra to use it.
 
 ### PostgreSQL integration tests (v0.4.2+)
 

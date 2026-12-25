@@ -1,6 +1,6 @@
-# Agent Context SDK v0.5.0：技术架构与设计说明
+# Agent Context SDK v0.5.1：技术架构与设计说明
 
-**版本基线：** agent-context-v0.5.0.zip。本文面向 SDK 维护者、架构师和 Agent 平台开发者。
+**版本基线：** v0.5.1 基于 v0.5.0 源码演进；项目源码包与文档包分别交付。本文面向 SDK 维护者、架构师和 Agent 平台开发者。
 
 ## 1. 项目定位
 
@@ -12,7 +12,7 @@ SDK 不是 Agent Runtime：不负责 LLM 推理、Prompt、工具选择、业务
 
 **设计目标**
 - 低侵入：提供核心 API，并通过 LangGraph / LangChain 适配器接入。
-- 可追踪：Session、Run、Node、Edge、Event、Artifact、Checkpoint 形成可查询轨迹。
+- 可追踪：Session、Run、Node、Edge、Event、Checkpoint 形成可查询轨迹。Artifact 当前仅有预留 ORM 表结构，尚未提供 SDK 管理 API，也不属于可查询轨迹能力。
 - 可恢复：heartbeat、stale-run 检测、checkpoint、事件重放和 operation journal 提供恢复线索。
 - 并发安全：事件序号、幂等写入和状态转换由数据库事务保障。
 - 数据库可选：SQLite 便于本地开发，PostgreSQL 适合多实例服务。
@@ -55,7 +55,7 @@ Host Agent Application
 | Node | 执行中的业务步骤 | 问题理解、SQL 生成、工具调用 |
 | Edge | Node 之间的关系 | 依赖、流转、执行 lineage |
 | Event | Run 内追加式事件 | 状态变化、业务事件、顺序重放 |
-| Artifact | 执行产物 | 文件、结果或可引用对象 |
+| Artifact | 执行产物预留模型 | 当前仅有数据库模型/迁移，尚无公开 SDK API、管理器或轨迹查询集成 |
 | Checkpoint | 不可变状态快照 | 恢复边界和执行 frontier |
 
 一个 Session 可以包含多个 Run。Node 表示业务步骤，Edge 表示步骤关系。Event 是 Run 范围内有序追加的数据。Checkpoint 保存状态快照及事件序号边界，供宿主应用自行恢复。
@@ -130,6 +130,8 @@ Engine 初始化不会自动创建或升级 Schema。部署必须先执行 `alem
 - 相关 Node/Edge/Event 写入由事务边界保证一致性。
 - Run 终态转换需要防止并发重复终结。
 - PostgreSQL 集成测试覆盖并发事件序号、幂等并发、冲突不消耗序号、终态转换、事务回滚和连接池释放。
+- 显式 Run 终态转换会在同一事务中将遗留的 RUNNING 节点收敛为 INTERRUPTED；执行报告可区分 CANCELLED。
+- SQLGlot AST 是 SQL 语句类型/只读操作判断的权威来源；复杂 CTE/嵌套 SELECT 当前跳过列级作用域校验，`SELECT INTO` 被拒绝。
 
 ## 11. Heartbeat、事件重放与副作用对账
 
@@ -139,7 +141,7 @@ Engine 初始化不会自动创建或升级 Schema。部署必须先执行 `alem
 
 **Operation journal：** `start_operation()`、`complete_operation()`、`fail_operation()` 记录外部操作。中断后可查询 unresolved operations。SDK 不会自动重试或补偿；应用必须用外部系统业务幂等键查询最终状态并 reconcile。
 
-## 12. v0.5.0 配置与生命周期
+## 12. v0.5.1 配置与生命周期
 
 | 环境变量 | 默认值 | 说明 |
 |---|---:|---|
@@ -164,7 +166,7 @@ v0.5.0 提供不可变 `ContextConfig`、环境变量加载与显式 overrides�
 
 ## 14. 测试与生产上线检查
 
-测试模块覆盖核心 SDK、配置、Engine 生命周期、Reporting，以及 opt-in PostgreSQL 集成测试。项目此前测试记录为 63 passed（其中 PostgreSQL 集成 7 项），上线前应在目标环境重新执行。
+测试模块覆盖核心 SDK、配置、Engine 生命周期、Reporting，以及 opt-in PostgreSQL 集成测试。v0.5.0 基线共 63 个测试用例：默认 SQLite 环境为 56 passed、7 skipped；配置 `AGENT_CONTEXT_TEST_POSTGRES_URL` 后，7 项 PostgreSQL opt-in 集成测试参与执行，历史记录为 63 passed。v0.5.1 的最终测试结果以本次交付包附带的验证记录为准。
 
 生产检查：
 1. 在目标 PostgreSQL 版本执行完整 migration 和集成测试。
