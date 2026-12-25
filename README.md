@@ -1,8 +1,23 @@
 # Agent Context SDK
 
 An async-first execution-context and trajectory store for agent applications.
-The SDK records **sessions, runs, nodes, edges, events, artifacts and checkpoints**.
-It does not plan tasks, call LLMs, choose tools, or execute SQL on behalf of an agent.
+The SDK records **sessions, runs, nodes, edges, events and checkpoints**. An Artifact
+ORM model exists as a reserved schema element, but this release does not expose a public
+Artifact management API or include Artifacts in trajectory queries. The SDK does not plan
+tasks, call LLMs, choose tools, or execute SQL on behalf of an agent.
+
+
+### Reliability behavior (v0.6.0)
+
+- `recover_stale_runs()` isolates failures per candidate Run. A failed recovery is logged and
+  does not prevent later candidates from being processed; only successfully committed Runs
+  are returned.
+- Recovery timestamps are normalized to aware UTC. Naive `now` values are interpreted as UTC for
+  backward compatibility; aware values are converted to UTC.
+- Public identifiers and bounded text fields are validated before persistence.
+- Duplicate persisted edges raise `DuplicateEdgeError`; duplicate IDs in one `predecessors`
+  argument raise `DuplicatePredecessorError`. Both are SDK-level `ValueError` subclasses.
+- v0.6.0 does not change the database schema and requires no new Alembic migration.
 
 ## Architecture
 
@@ -14,8 +29,8 @@ The recommended Text2SQL composition is:
 
 LangGraph's checkpoint store and Agent Context's database are deliberately separate:
 LangGraph checkpoints are for resuming workflow state; Agent Context is for querying
-business execution history and artifacts. Do not treat either store as a replacement
-for the other.
+business execution history and persisted trajectory data. Do not treat either store as
+a replacement for the other.
 
 ## Requirements
 
@@ -216,6 +231,28 @@ supports `event_type`, `node_id`, `after_sequence` and `limit`. Custom event wri
 the same atomic sequence allocation as other tracker writes and are rejected after the
 Run becomes terminal.
 
+### Public input validation and duplicate relationships (v0.6.0)
+
+Public SDK write boundaries validate string types, reject blank/whitespace-only required
+strings, enforce maximum lengths, and validate mapping and enum arguments before
+persistence. `None` is treated as an empty mapping only for mapping parameters that
+explicitly allow it. Important identifier limits include 36 characters for Session/Run/Node/
+Edge/predecessor IDs; `user_id` is limited to 255 characters; `agent_id`, `node_type`,
+`event_type` and `operation_type` are limited to 100 characters. Node `name` and operation/
+idempotency keys are limited to 255 characters; operation failure error text is limited to
+4,000 characters.
+
+Duplicate relationship errors are distinct:
+
+- `DuplicateEdgeError`: `add_edge()` is called for an Edge with the same Run, source Node,
+  target Node and Edge type as an existing Edge. The SDK also translates a concurrent
+  insert's integrity error when it confirms that this exact duplicate Edge now exists.
+- `DuplicatePredecessorError`: `add_node(predecessors=[...])` contains the same predecessor
+  ID more than once. This is rejected before the Node/Event write.
+
+Both exceptions are exported from `agent_context` and inherit from `ValueError`. Other
+integrity errors are not automatically rewritten as duplicate-Edge errors.
+
 ## LangGraph integration
 
 The optional `ContextGraphRecorder` wraps LangGraph nodes. Each wrapped node is
@@ -360,6 +397,12 @@ transaction rollback, connection-pool release, and persistence after recreating 
 engine. Run the complete test suite with `python -m pytest -v` while the environment
 variable is set to include PostgreSQL tests.
 
+The v0.6.0-fix1 candidate was validated locally with Python 3.12: the complete suite
+reported **76 passed, 3 warnings**, and the PostgreSQL integration module reported
+**9 passed**. The 76-test complete-suite result already includes those 9 PostgreSQL
+tests; do not add the two run counts together. The three warnings are Python 3.12
+`sqlite3` default datetime-adapter deprecation warnings, not test failures.
+
 ### Human-readable execution reports
 
 The raw trajectory API remains available for programmatic inspection:
@@ -396,11 +439,19 @@ await run.heartbeat()
 recovered = await engine.recover_stale_runs(stale_after=60 * 60)
 ```
 
-`recover_stale_runs` atomically transitions stale `RUNNING` Runs to `INTERRUPTED`,
-marks their `RUNNING` Nodes as `INTERRUPTED`, and appends corresponding events. A
-conditional database update prevents a concurrent heartbeat or another recovery
-worker from claiming the same Run. Repeating the sweep does not create duplicate
-terminal events.
+`recover_stale_runs` transitions stale `RUNNING` Runs to `INTERRUPTED`, marks their
+`RUNNING` Nodes as `INTERRUPTED`, and appends corresponding events in one transaction
+per Run. Candidate Runs are processed independently: a failure while recovering one
+Run is logged and does not prevent later candidates from being processed. Only Runs
+whose recovery transaction commits successfully are returned. A conditional database
+update prevents a concurrent heartbeat or another recovery worker from claiming the
+same Run. Repeating the sweep does not create duplicate terminal events.
+
+Recovery timestamps are normalized to aware UTC. A naive `now` argument is interpreted
+as UTC for backward compatibility; an aware datetime is converted to UTC. `stale_after`
+must be a finite positive number of seconds or a positive `timedelta`; when supplied,
+`limit` must be an integer greater than or equal to 1. `limit` caps the number of candidates
+selected for a sweep, not the number successfully recovered.
 
 **Important operational rule:** heartbeat must be refreshed more frequently than the
 configured `stale_after` threshold. Tracker writes refresh it automatically, but long

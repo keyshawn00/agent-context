@@ -3,10 +3,13 @@ import hashlib
 import json
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from agent_context.persistence.models import RunORM, NodeORM, EdgeORM, EventORM
 from .utils import new_id, utc_now
 from .enums import NodeStatus, EdgeType
+from .errors import DuplicateEdgeError, DuplicatePredecessorError
+from .validation import require_string, optional_string, require_mapping
 
 
 class NodeHandle:
@@ -93,8 +96,22 @@ class Tracker:
         name: str | None = None, status: NodeStatus = NodeStatus.COMPLETED,
         predecessors: list[str] | None = None, edge_type: EdgeType = EdgeType.DEPENDS_ON
     ) -> dict:
+        node_type = require_string(node_type, "node_type", max_length=100)
+        name = optional_string(name, "name", max_length=255)
+        payload = require_mapping(payload, "payload", allow_none=True)
+        if not isinstance(status, NodeStatus):
+            raise TypeError("status must be a NodeStatus")
+        if not isinstance(edge_type, EdgeType):
+            raise TypeError("edge_type must be an EdgeType")
+        if predecessors is None:
+            predecessors = []
+        if not isinstance(predecessors, (list, tuple)):
+            raise TypeError("predecessors must be a list or tuple of node IDs")
+        predecessors = [require_string(value, "predecessor_id", max_length=36) for value in predecessors]
+        if len(set(predecessors)) != len(predecessors):
+            duplicate = next(value for index, value in enumerate(predecessors) if value in predecessors[:index])
+            raise DuplicatePredecessorError(duplicate)
         node_id, now = new_id(), utc_now()
-        predecessors = predecessors or []
         async with self.database.session_factory() as db:
             async with db.begin():
                 seq = await self._next_sequence(db)
@@ -171,6 +188,11 @@ class Tracker:
         status: NodeStatus | None = None
     ) -> dict:
         """Update a node. `payload` replaces the existing payload for compatibility."""
+        node_id = require_string(node_id, "node_id", max_length=36)
+        if payload is not None:
+            payload = require_mapping(payload, "payload")
+        if status is not None and not isinstance(status, NodeStatus):
+            raise TypeError("status must be a NodeStatus")
         now = utc_now()
         async with self.database.session_factory() as db:
             async with db.begin():
@@ -196,8 +218,10 @@ class Tracker:
         self, node_id: str, patch: dict, *, status: NodeStatus | None = None
     ) -> dict:
         """Atomically shallow-merge payload keys, preserving unrelated fields."""
-        if not isinstance(patch, dict):
-            raise TypeError("patch must be a dict")
+        node_id = require_string(node_id, "node_id", max_length=36)
+        patch = require_mapping(patch, "patch")
+        if status is not None and not isinstance(status, NodeStatus):
+            raise TypeError("status must be a NodeStatus")
         now = utc_now()
         async with self.database.session_factory() as db:
             async with db.begin():
@@ -231,15 +255,12 @@ class Tracker:
         Reusing it with different content raises ValueError. This protects the
         Context event log; it does not make external business operations exactly-once.
         """
-        if not isinstance(event_type, str) or not event_type.strip() or len(event_type) > 100:
-            raise ValueError("event_type must be a non-empty string of at most 100 characters")
-        if payload is not None and not isinstance(payload, dict):
-            raise TypeError("payload must be a dict")
-        if idempotency_key is not None and (
-            not isinstance(idempotency_key, str) or not idempotency_key.strip()
-            or len(idempotency_key) > 255
-        ):
-            raise ValueError("idempotency_key must be a non-empty string of at most 255 characters")
+        event_type = require_string(event_type, "event_type", max_length=100)
+        payload = require_mapping(payload, "payload", allow_none=True)
+        if node_id is not None:
+            node_id = require_string(node_id, "node_id", max_length=36)
+        if idempotency_key is not None:
+            idempotency_key = require_string(idempotency_key, "idempotency_key", max_length=255)
         event_payload = payload or {}
         canonical = json.dumps(
             {"event_type": event_type, "node_id": node_id, "payload": event_payload},
@@ -304,12 +325,11 @@ class Tracker:
         terminal operation event is written, recovery will expose the operation as
         requiring reconciliation rather than silently retrying it.
         """
-        if not isinstance(operation_key, str) or not operation_key.strip():
-            raise ValueError("operation_key must be a non-empty string")
-        if not isinstance(operation_type, str) or not operation_type.strip() or len(operation_type) > 100:
-            raise ValueError("operation_type must be a non-empty string of at most 100 characters")
-        if payload is not None and not isinstance(payload, dict):
-            raise TypeError("payload must be a dict")
+        operation_key = require_string(operation_key, "operation_key", max_length=255)
+        operation_type = require_string(operation_type, "operation_type", max_length=100)
+        payload = require_mapping(payload, "payload", allow_none=True)
+        if node_id is not None:
+            node_id = require_string(node_id, "node_id", max_length=36)
         return await self.record_event(
             "OPERATION_STARTED",
             payload={
@@ -329,8 +349,12 @@ class Tracker:
         node_id: str | None = None,
     ) -> dict:
         """Record successful completion of a previously started operation."""
+        operation_key = require_string(operation_key, "operation_key", max_length=255)
+        result = require_mapping(result, "result", allow_none=True)
+        if node_id is not None:
+            node_id = require_string(node_id, "node_id", max_length=36)
         return await self._finish_operation(
-            operation_key, "OPERATION_SUCCEEDED", {"result": result or {}}, node_id
+            operation_key, "OPERATION_SUCCEEDED", {"result": result}, node_id
         )
 
     async def fail_operation(
@@ -341,8 +365,10 @@ class Tracker:
         node_id: str | None = None,
     ) -> dict:
         """Record a known failure of a previously started operation."""
-        if not isinstance(error, str) or not error:
-            raise ValueError("error must be a non-empty string")
+        error = require_string(error, "error", max_length=4000)
+        operation_key = require_string(operation_key, "operation_key", max_length=255)
+        if node_id is not None:
+            node_id = require_string(node_id, "node_id", max_length=36)
         return await self._finish_operation(
             operation_key, "OPERATION_FAILED", {"error": error}, node_id
         )
@@ -351,8 +377,9 @@ class Tracker:
         self, operation_key: str, event_type: str, outcome: dict,
         node_id: str | None,
     ) -> dict:
-        if not isinstance(operation_key, str) or not operation_key.strip():
-            raise ValueError("operation_key must be a non-empty string")
+        operation_key = require_string(operation_key, "operation_key", max_length=255)
+        if node_id is not None:
+            node_id = require_string(node_id, "node_id", max_length=36)
         async with self.database.session_factory() as db:
             result = await db.execute(select(EventORM).where(
                 EventORM.run_id == self.run_id,
@@ -382,30 +409,56 @@ class Tracker:
         self, *, source_node_id: str, target_node_id: str,
         edge_type: EdgeType = EdgeType.DEPENDS_ON, metadata: dict | None = None
     ) -> dict:
+        source_node_id = require_string(source_node_id, "source_node_id", max_length=36)
+        target_node_id = require_string(target_node_id, "target_node_id", max_length=36)
+        if not isinstance(edge_type, EdgeType):
+            raise TypeError("edge_type must be an EdgeType")
+        metadata = require_mapping(metadata, "metadata", allow_none=True)
         now, edge_id = utc_now(), new_id()
-        async with self.database.session_factory() as db:
-            async with db.begin():
-                seq = await self._next_sequence(db)
-                source = await db.get(NodeORM, source_node_id)
-                target = await db.get(NodeORM, target_node_id)
-                if source is None or source.run_id != self.run_id:
-                    raise ValueError(f"Source node does not belong to this run: {source_node_id}")
-                if target is None or target.run_id != self.run_id:
-                    raise ValueError(f"Target node does not belong to this run: {target_node_id}")
-                if edge_type == EdgeType.DEPENDS_ON:
-                    await self._assert_acyclic(db, source_node_id, target_node_id)
-                db.add(EdgeORM(
-                    id=edge_id, run_id=self.run_id, source_node_id=source_node_id,
-                    target_node_id=target_node_id, edge_type=edge_type.value,
-                    metadata_json=metadata or {}, created_at=now
+        try:
+            async with self.database.session_factory() as db:
+                async with db.begin():
+                    seq = await self._next_sequence(db)
+                    existing_result = await db.execute(select(EdgeORM.id).where(
+                        EdgeORM.run_id == self.run_id,
+                        EdgeORM.source_node_id == source_node_id,
+                        EdgeORM.target_node_id == target_node_id,
+                        EdgeORM.edge_type == edge_type.value,
+                    ))
+                    if existing_result.scalar_one_or_none() is not None:
+                        raise DuplicateEdgeError(source_node_id, target_node_id, edge_type.value)
+                    source = await db.get(NodeORM, source_node_id)
+                    target = await db.get(NodeORM, target_node_id)
+                    if source is None or source.run_id != self.run_id:
+                        raise ValueError(f"Source node does not belong to this run: {source_node_id}")
+                    if target is None or target.run_id != self.run_id:
+                        raise ValueError(f"Target node does not belong to this run: {target_node_id}")
+                    if edge_type == EdgeType.DEPENDS_ON:
+                        await self._assert_acyclic(db, source_node_id, target_node_id)
+                    db.add(EdgeORM(
+                        id=edge_id, run_id=self.run_id, source_node_id=source_node_id,
+                        target_node_id=target_node_id, edge_type=edge_type.value,
+                        metadata_json=metadata or {}, created_at=now
+                    ))
+                    db.add(EventORM(
+                        id=new_id(), run_id=self.run_id, node_id=target_node_id,
+                        sequence=seq, event_type="EDGE_CREATED",
+                        payload_json={"source_node_id": source_node_id,
+                                      "target_node_id": target_node_id,
+                                      "edge_type": edge_type.value},
+                        created_at=now
+                    ))
+        except IntegrityError as exc:
+            # A concurrent insert may win after the preflight duplicate check.
+            async with self.database.session_factory() as check_db:
+                duplicate_result = await check_db.execute(select(EdgeORM.id).where(
+                    EdgeORM.run_id == self.run_id,
+                    EdgeORM.source_node_id == source_node_id,
+                    EdgeORM.target_node_id == target_node_id,
+                    EdgeORM.edge_type == edge_type.value,
                 ))
-                db.add(EventORM(
-                    id=new_id(), run_id=self.run_id, node_id=target_node_id,
-                    sequence=seq, event_type="EDGE_CREATED",
-                    payload_json={"source_node_id": source_node_id,
-                                  "target_node_id": target_node_id,
-                                  "edge_type": edge_type.value},
-                    created_at=now
-                ))
+                if duplicate_result.scalar_one_or_none() is not None:
+                    raise DuplicateEdgeError(source_node_id, target_node_id, edge_type.value) from exc
+            raise
         return {"id": edge_id, "source_node_id": source_node_id,
                 "target_node_id": target_node_id, "edge_type": edge_type.value}

@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+import math
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
 
@@ -10,6 +11,7 @@ from agent_context.persistence.models import SessionORM, RunORM, NodeORM, EventO
 from .utils import new_id, utc_now
 from .enums import RunStatus, NodeStatus
 from .session import AgentSession
+from .validation import require_string, require_mapping, normalize_utc, require_positive_seconds
 
 
 logger = logging.getLogger("agent_context")
@@ -107,6 +109,11 @@ class ContextEngine:
         self, *, user_id: str, session_id: str | None = None,
         agent_id: str = "text2sql", metadata: dict | None = None
     ) -> AgentSession:
+        user_id = require_string(user_id, "user_id", max_length=255)
+        agent_id = require_string(agent_id, "agent_id", max_length=100)
+        if session_id is not None:
+            session_id = require_string(session_id, "session_id", max_length=36)
+        metadata = require_mapping(metadata, "metadata", allow_none=True)
         sid = session_id or new_id()
         async with self.database.session_factory() as db:
             result = await db.execute(select(SessionORM).where(SessionORM.id == sid))
@@ -137,15 +144,16 @@ class ContextEngine:
         node transitions and events are committed atomically per run.
         """
         if isinstance(stale_after, timedelta):
+            seconds = stale_after.total_seconds()
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError("stale_after must be a finite value greater than zero")
             timeout = stale_after
         else:
-            timeout = timedelta(seconds=float(stale_after))
-        if timeout.total_seconds() <= 0:
-            raise ValueError("stale_after must be greater than zero")
-        if limit is not None and limit < 1:
-            raise ValueError("limit must be >= 1")
+            timeout = timedelta(seconds=require_positive_seconds(stale_after, "stale_after"))
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            raise ValueError("limit must be an integer >= 1")
 
-        now = now or datetime.now(timezone.utc)
+        now = normalize_utc(now)
         cutoff = now - timeout
         last_activity_before_cutoff = func.coalesce(
             RunORM.heartbeat_at, RunORM.started_at, RunORM.created_at
@@ -164,65 +172,74 @@ class ContextEngine:
         recovered: list[dict] = []
         for run_id in candidate_ids:
             recovered_at = now
-            async with self.database.session_factory() as db:
-                async with db.begin():
-                    running_nodes_result = await db.execute(
-                        select(NodeORM).where(
-                            NodeORM.run_id == run_id,
-                            NodeORM.status == NodeStatus.RUNNING.value,
-                        ).order_by(NodeORM.created_at, NodeORM.id)
-                    )
-                    running_nodes = list(running_nodes_result.scalars().all())
-
-                    # Claim the run using a conditional UPDATE. A concurrent heartbeat
-                    # or another recovery worker makes the stale predicate false.
-                    reserved_count = len(running_nodes) + 1  # one event per node + RUN_INTERRUPTED
-                    claimed = await db.execute(
-                        update(RunORM)
-                        .where(
-                            RunORM.id == run_id,
-                            RunORM.status == RunStatus.RUNNING.value,
-                            last_activity_before_cutoff,
+            recovered_item = None
+            try:
+                async with self.database.session_factory() as db:
+                    async with db.begin():
+                        running_nodes_result = await db.execute(
+                            select(NodeORM).where(
+                                NodeORM.run_id == run_id,
+                                NodeORM.status == NodeStatus.RUNNING.value,
+                            ).order_by(NodeORM.created_at, NodeORM.id)
                         )
-                        .values(
-                            status=RunStatus.INTERRUPTED.value,
-                            finished_at=recovered_at,
-                            last_event_seq=RunORM.last_event_seq + reserved_count,
-                        )
-                        .returning(RunORM.last_event_seq)
-                    )
-                    last_sequence = claimed.scalar_one_or_none()
-                    if last_sequence is None:
-                        continue
+                        running_nodes = list(running_nodes_result.scalars().all())
 
-                    first_sequence = last_sequence - reserved_count + 1
-                    for index, node in enumerate(running_nodes):
-                        node.status = NodeStatus.INTERRUPTED.value
-                        node.version += 1
-                        node.updated_at = recovered_at
+                        # Claim the run using a conditional UPDATE. A concurrent heartbeat
+                        # or another recovery worker makes the stale predicate false.
+                        reserved_count = len(running_nodes) + 1  # one event per node + RUN_INTERRUPTED
+                        claimed = await db.execute(
+                            update(RunORM)
+                            .where(
+                                RunORM.id == run_id,
+                                RunORM.status == RunStatus.RUNNING.value,
+                                last_activity_before_cutoff,
+                            )
+                            .values(
+                                status=RunStatus.INTERRUPTED.value,
+                                finished_at=recovered_at,
+                                last_event_seq=RunORM.last_event_seq + reserved_count,
+                            )
+                            .returning(RunORM.last_event_seq)
+                        )
+                        last_sequence = claimed.scalar_one_or_none()
+                        if last_sequence is None:
+                            continue
+
+                        first_sequence = last_sequence - reserved_count + 1
+                        for index, node in enumerate(running_nodes):
+                            node.status = NodeStatus.INTERRUPTED.value
+                            node.version += 1
+                            node.updated_at = recovered_at
+                            db.add(EventORM(
+                                id=new_id(), run_id=run_id, node_id=node.id,
+                                sequence=first_sequence + index,
+                                event_type="NODE_INTERRUPTED",
+                                payload_json={"reason": "run_stale", "status": NodeStatus.INTERRUPTED.value},
+                                created_at=recovered_at,
+                            ))
+
                         db.add(EventORM(
-                            id=new_id(), run_id=run_id, node_id=node.id,
-                            sequence=first_sequence + index,
-                            event_type="NODE_INTERRUPTED",
-                            payload_json={"reason": "run_stale", "status": NodeStatus.INTERRUPTED.value},
+                            id=new_id(), run_id=run_id, node_id=None,
+                            sequence=last_sequence, event_type="RUN_INTERRUPTED",
+                            payload_json={
+                                "reason": "heartbeat_timeout",
+                                "stale_after_seconds": timeout.total_seconds(),
+                                "interrupted_node_count": len(running_nodes),
+                            },
                             created_at=recovered_at,
                         ))
 
-                    db.add(EventORM(
-                        id=new_id(), run_id=run_id, node_id=None,
-                        sequence=last_sequence, event_type="RUN_INTERRUPTED",
-                        payload_json={
-                            "reason": "heartbeat_timeout",
-                            "stale_after_seconds": timeout.total_seconds(),
+                        recovered_item = {
+                            "run_id": run_id,
+                            "status": RunStatus.INTERRUPTED.value,
                             "interrupted_node_count": len(running_nodes),
-                        },
-                        created_at=recovered_at,
-                    ))
+                            "last_event_sequence": last_sequence,
+                        }
+                if recovered_item is not None:
+                    recovered.append(recovered_item)
+            except Exception:
+                # Isolate failures per candidate: one corrupt/contended Run must not
+                # prevent independent stale Runs from being recovered.
+                logger.exception("Failed to recover stale Agent Context Run %s", run_id)
 
-                    recovered.append({
-                        "run_id": run_id,
-                        "status": RunStatus.INTERRUPTED.value,
-                        "interrupted_node_count": len(running_nodes),
-                        "last_event_sequence": last_sequence,
-                    })
         return recovered

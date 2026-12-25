@@ -9,16 +9,16 @@ import asyncio
 import importlib.util
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, update, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from agent_context import ContextEngine
+from agent_context import ContextEngine, DuplicateEdgeError, DuplicatePredecessorError
 from agent_context.core.enums import EdgeType
 from agent_context.persistence.database import Database
 from agent_context.persistence.models import EdgeORM, EventORM, NodeORM, RunORM
@@ -184,10 +184,9 @@ async def test_postgresql_node_edge_event_writes_roll_back_atomically():
     try:
         first = await run.tracker.add_node(node_type="ExistingNode")
 
-        # Duplicate predecessor entries violate uq_edge_unique after the new node
-        # has been flushed. PostgreSQL must roll back the node, both edges, event,
-        # and the provisional Run event-sequence increment as one transaction.
-        with pytest.raises(IntegrityError):
+        # Duplicate predecessor declarations are rejected at the SDK boundary;
+        # no Node, Edge, Event, or Run sequence mutation may be persisted.
+        with pytest.raises(DuplicatePredecessorError):
             await run.tracker.add_node(
                 node_type="MustRollback",
                 predecessors=[first["id"], first["id"]],
@@ -242,3 +241,87 @@ async def test_postgresql_pool_releases_connections_and_run_survives_engine_rest
         assert reopened_engine.database.engine.pool.checkedout() == 0
     finally:
         await reopened_engine.close()
+
+
+@pytest.mark.asyncio
+async def test_postgresql_reliability_validation_and_duplicate_edges():
+    engine, _session, run = await _new_run()
+    try:
+        with pytest.raises(ValueError, match="user_id"):
+            await engine.get_or_create_session(user_id="   ")
+        with pytest.raises(ValueError, match="node_type"):
+            await run.tracker.add_node(node_type="  ")
+        source = await run.tracker.add_node(node_type="Source")
+        target = await run.tracker.add_node(node_type="Target")
+        await run.tracker.add_edge(
+            source_node_id=source["id"], target_node_id=target["id"]
+        )
+        before = await run.navigator.list_events()
+        with pytest.raises(DuplicateEdgeError):
+            await run.tracker.add_edge(
+                source_node_id=source["id"], target_node_id=target["id"]
+            )
+        assert len(await run.navigator.list_events()) == len(before)
+
+        with pytest.raises(DuplicatePredecessorError):
+            await run.tracker.add_node(
+                node_type="DuplicatePredecessors",
+                predecessors=[source["id"], source["id"]],
+            )
+        assert len(await run.navigator.list_nodes()) == 2
+
+        # The shared opt-in PostgreSQL test database may contain stale RUNNING
+        # rows from earlier test sessions. Refresh all RUNNING rows first, then
+        # make only this test's Run stale so the assertion is deterministic.
+        stale_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        fresh_time = datetime.now(timezone.utc)
+        async with engine.database.session_factory() as db:
+            await db.execute(
+                update(RunORM)
+                .where(RunORM.status == "RUNNING")
+                .values(heartbeat_at=fresh_time)
+            )
+            await db.execute(
+                update(RunORM).where(RunORM.id == run.id).values(heartbeat_at=stale_time)
+            )
+            await db.commit()
+        naive_now = datetime.now(timezone.utc).replace(tzinfo=None)
+        recovered = await engine.recover_stale_runs(stale_after=60, now=naive_now)
+        assert len(recovered) == 1 and recovered[0]["run_id"] == run.id
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_postgresql_stale_recovery_isolates_failed_run():
+    engine, _session, first_run = await _new_run()
+    second_engine, _session2, second_run = await _new_run()
+    suffix = uuid.uuid4().hex[:12]
+    function_name = f"test_fail_stale_{suffix}"
+    trigger_name = f"test_fail_stale_{suffix}"
+    try:
+        async with engine.database.session_factory() as db:
+            await db.execute(text(
+                f"CREATE FUNCTION {function_name}() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                f"BEGIN IF NEW.run_id = '{first_run.id}' THEN "
+                f"RAISE EXCEPTION 'forced stale recovery failure'; END IF; RETURN NEW; END; $$"
+            ))
+            await db.execute(text(
+                f"CREATE TRIGGER {trigger_name} BEFORE INSERT ON events "
+                f"FOR EACH ROW EXECUTE FUNCTION {function_name}()"
+            ))
+            await db.execute(
+                update(RunORM).where(RunORM.id.in_([first_run.id, second_run.id]))
+                .values(heartbeat_at=datetime.now(timezone.utc) - timedelta(hours=2))
+            )
+            await db.commit()
+
+        recovered = await engine.recover_stale_runs(stale_after=60)
+        assert [item["run_id"] for item in recovered] == [second_run.id]
+    finally:
+        async with engine.database.session_factory() as db:
+            await db.execute(text(f"DROP TRIGGER IF EXISTS {trigger_name} ON events"))
+            await db.execute(text(f"DROP FUNCTION IF EXISTS {function_name}()"))
+            await db.commit()
+        await engine.close()
+        await second_engine.close()

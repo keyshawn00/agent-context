@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0]
+
+- Test hardening: isolate stale-recovery assertions from historical RUNNING rows in a reused PostgreSQL test database; preserve missing-resource semantics for valid short string IDs.
+
+## 0.6.0 - Reliability hardening
+- Isolated stale-Run recovery failures so one failed candidate does not block other recoveries.
+- Normalized recovery timestamps to aware UTC and rejected invalid timeout/limit values.
+- Added shared validation for public SDK identifiers, names, event fields, metadata and payload mappings.
+- Added `DuplicateEdgeError` for duplicate edges and duplicate predecessor declarations; concurrent duplicate inserts are translated from database integrity errors.
+- No database schema change or migration.
+
+# Changelog
+
 ## 0.5.1 - Reliability and integration corrections
 - Corrected LangGraph recorder usage in the developer guide and documented Run write-lifecycle constraints.
 - Fixed CANCELLED execution-report status mapping and converged active nodes when a Run enters a terminal state.

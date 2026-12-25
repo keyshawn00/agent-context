@@ -1,6 +1,6 @@
-# Agent Context SDK v0.5.1：技术架构与设计说明
+# Agent Context SDK v0.6.0：技术架构与设计说明
 
-**版本基线：** v0.5.1 基于 v0.5.0 源码演进；项目源码包与文档包分别交付。本文面向 SDK 维护者、架构师和 Agent 平台开发者。
+**版本基线：** v0.6.0 基于 v0.5.1 演进，在原有执行上下文持久化能力上完成 F11、F12、F9、F10 四项可靠性加固。本文对应 v0.6.0-fix1 源码基线及其本地验证结果，面向 SDK 维护者、架构师和 Agent 平台开发者。
 
 ## 1. 项目定位
 
@@ -141,7 +141,32 @@ Engine 初始化不会自动创建或升级 Schema。部署必须先执行 `alem
 
 **Operation journal：** `start_operation()`、`complete_operation()`、`fail_operation()` 记录外部操作。中断后可查询 unresolved operations。SDK 不会自动重试或补偿；应用必须用外部系统业务幂等键查询最终状态并 reconcile。
 
-## 12. v0.5.1 配置与生命周期
+
+## 12. v0.6.0 可靠性加固
+
+### F11：Stale Run 恢复隔离
+
+`recover_stale_runs()` 先查询符合条件的候选 Run，再逐个使用独立数据库 Session/事务处理。每个 Run 的状态更新、活动 Node 转为 `INTERRUPTED`、对应 Event 写入在同一事务内提交。单个候选处理失败会被记录日志并隔离，不会中断后续候选；失败候选不会进入返回列表，只有成功提交的恢复结果会被返回。候选扫描阶段的数据库错误仍会向调用方传播。
+
+恢复时通过带 stale 条件的条件更新 claim Run，避免与并发 heartbeat 或其他恢复 worker 竞争时重复恢复。`limit` 限制本轮预先选取的候选数量，而不是成功恢复数量。
+
+### F12：恢复时间统一为 UTC
+
+传入的 `now` 统一规范化为带时区 UTC datetime：naive datetime 按 UTC 解释以保持兼容；aware datetime 转换到 UTC。未传 `now` 时使用当前 UTC 时间。`stale_after` 接受秒数或 `timedelta`，必须为有限且大于零的值；`limit` 若提供必须是大于等于 1 的整数。参数校验发生在候选查询和数据库恢复操作之前。
+
+### F9：公共边界输入校验
+
+公共 SDK 写入入口统一执行字符串、长度、空白、Mapping 和枚举校验，并检查 predecessor 集合中的重复 ID。主要长度边界包括：`user_id` 255、`agent_id`/`node_type`/`event_type`/`operation_type` 100、Session/Run/Node/Edge/predecessor ID 36、`name` 255、幂等键及 operation key 255、error 4000 字符。Mapping 参数拒绝非 Mapping 输入；明确允许 `None` 的 Mapping 参数按空映射处理。`NodeStatus` 与 `EdgeType` 要求传入对应枚举实例。
+
+### F10：重复关系 SDK 异常
+
+- `DuplicateEdgeError(ValueError)`：同一 Run 中，`source_node_id`、`target_node_id`、`edge_type` 三元组已存在时抛出；并发插入触发唯一约束冲突后，SDK 会再次查询确认重复关系，确认后才转换为该异常。
+- `DuplicatePredecessorError(ValueError)`：`add_node(predecessors=...)` 收到重复 predecessor ID 时抛出。
+- 两个异常均从 `agent_context` 顶层包导出。未确认是重复 Edge 的其他 `IntegrityError` 不会被转换，会继续向上传播。
+
+v0.6.0 不修改 ORM Schema 和 Alembic migration，无需新增 Migration。
+
+## 13. v0.6.0 配置与生命周期
 
 | 环境变量 | 默认值 | 说明 |
 |---|---:|---|
@@ -153,9 +178,9 @@ Engine 初始化不会自动创建或升级 Schema。部署必须先执行 `alem
 | `AGENT_CONTEXT_POOL_RECYCLE` | `1800` | 连接回收秒数，-1 禁用 |
 | `AGENT_CONTEXT_POOL_PRE_PING` | `true` | 使用前探测连接 |
 
-v0.5.0 提供不可变 `ContextConfig`、环境变量加载与显式 overrides；Engine 的 `initialize()` / `close()` 幂等，支持 async context manager、关闭后重新初始化，并可查询生命周期状态。建议每个应用进程复用一个 Engine。
+v0.5.0 起提供不可变 `ContextConfig`、环境变量加载与显式 overrides；Engine 的 `initialize()` / `close()` 幂等，支持 async context manager、关闭后重新初始化，并可查询生命周期状态。建议每个应用进程复用一个 Engine。
 
-## 13. 安全与隐私边界
+## 14. 安全与隐私边界
 
 - LangChain callback 默认 `capture_content=False`，避免默认持久化 Prompt 和 Tool 内容。
 - 开启内容捕获前评估密钥、个人信息和业务敏感数据风险。
@@ -164,12 +189,12 @@ v0.5.0 提供不可变 `ContextConfig`、环境变量加载与显式 overrides�
 - user_id 校验不等于完整多租户授权；业务层仍须验证访问权限。
 - 为轨迹数据定义字段白名单、脱敏规则、保留期限和删除策略。
 
-## 14. 测试与生产上线检查
+## 15. 测试与生产上线检查
 
-测试模块覆盖核心 SDK、配置、Engine 生命周期、Reporting，以及 opt-in PostgreSQL 集成测试。v0.5.0 基线共 63 个测试用例：默认 SQLite 环境为 56 passed、7 skipped；配置 `AGENT_CONTEXT_TEST_POSTGRES_URL` 后，7 项 PostgreSQL opt-in 集成测试参与执行，历史记录为 63 passed。v0.5.1 的最终测试结果以本次交付包附带的验证记录为准。
+测试模块覆盖核心 SDK、配置、Engine 生命周期、Reporting，以及 opt-in PostgreSQL 集成测试。v0.6.0-fix1 在用户本地 Python 3.12 环境的验证结果：完整测试套件 `76 passed`、`3 warnings`；单独执行 PostgreSQL 集成模块为 `9 passed`。完整套件的 76 项已包含这 9 项 PostgreSQL 测试，不能将两次执行的数量相加。三个 warning 是 Python 3.12 对 `sqlite3` 默认 datetime adapter 的 DeprecationWarning，不是测试失败。
 
 生产检查：
-1. 在目标 PostgreSQL 版本执行完整 migration 和集成测试。
+1. 在目标 PostgreSQL 版本执行完整 migration 和集成测试；本次 v0.6.0 验证使用专用测试数据库，生产上线仍需在目标环境单独验证。
 2. 按实例数估算连接池：实例数 ×（pool_size + max_overflow）。
 3. 配置数据库备份、恢复演练、连接数和磁盘告警。
 4. 为长任务接入 heartbeat。
@@ -177,7 +202,7 @@ v0.5.0 提供不可变 `ContextConfig`、环境变量加载与显式 overrides�
 6. 明确数据脱敏、保留期限和访问控制。
 7. 为并行图显式维护边关系并执行压力测试。
 
-## 15. 核心 API 速查
+## 16. 核心 API 速查
 
 - Engine：`initialize()`、`close()`、`get_or_create_session()`、`recover_stale_runs()`
 - Session：`start_run()`、`get_run()`

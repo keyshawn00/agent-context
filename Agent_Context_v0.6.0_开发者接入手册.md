@@ -1,4 +1,4 @@
-# Agent Context SDK v0.5.1：开发者接入手册
+# Agent Context SDK v0.6.0：开发者接入手册
 
 **目标读者：** 将 SDK 集成到现有 Python Agent 的开发者。
 
@@ -38,7 +38,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 # 在项目源码根目录执行，先构建 wheel
 python -m pip install --upgrade build
 python -m build --wheel
-python -m pip install .\dist\agent_context-0.5.1-py3-none-any.whl
+python -m pip install .\dist\agent_context-0.6.0-py3-none-any.whl
 ```
 
 如果只是本地开发或验证，优先使用 §3.1 的 editable 安装方式。源码 ZIP 默认不附带预构建 wheel；`dist/` 是执行构建命令后生成的目录。
@@ -58,7 +58,7 @@ Wheel 是 SDK 的安装分发包，不是运行程序。第三方依赖仍需按
 python -c "import agent_context; print(agent_context.__version__)"
 ```
 
-预期版本为 `0.5.1`。
+预期版本为 `0.6.0`。
 
 ## 4. 数据库和 Migration
 
@@ -324,12 +324,67 @@ await run.heartbeat()
 运维任务可按阈值执行：
 
 ```python
-recovered = await engine.recover_stale_runs(stale_after=300)
+from datetime import timedelta
+
+recovered = await engine.recover_stale_runs(
+    stale_after=timedelta(minutes=5),
+    limit=100,
+)
 ```
 
-超时 Run 和活动 Node 会标记为 INTERRUPTED，不会自动重跑。阈值需结合 heartbeat 周期、任务时长和网络抖动设置。
+`stale_after` 必须是有限且大于零的秒数或 `timedelta`；`limit` 若提供，必须是大于等于 1 的整数。`now` 若提供，必须是 `datetime`：naive datetime 按 UTC 解释，带时区的 datetime 会转换为 UTC。恢复候选按最后活动时间排序；`limit` 限制本轮选取的候选 Run 数量。
 
-## 15. 外部副作用对账
+每个候选 Run 在独立事务中恢复。某个 Run 恢复失败会记录日志并跳过，不会阻止后续候选继续处理；只有成功提交恢复事务的 Run 才会出现在返回列表中。Run 及其活动 Node 会标记为 `INTERRUPTED`，不会自动重跑。阈值需结合 heartbeat 周期、任务时长和网络抖动设置。
+
+## 15. v0.6.0 输入校验与重复关系异常
+
+v0.6.0 在公共 SDK 写入边界增加了统一参数校验。校验失败会在执行数据库写入前抛出 `TypeError` 或 `ValueError`，请在调用方传入合法参数，不要依赖数据库约束代替参数校验。
+
+主要规则如下：
+
+| 参数类别 | 校验规则 |
+|---|---|
+| `user_id` | 非空白字符串，最长 255 字符 |
+| `agent_id`、`node_type`、`event_type`、`operation_type` | 非空白字符串，最长 100 字符 |
+| `session_id`、`run_id`、`node_id`、Edge 两端 ID、predecessor ID | 非空白字符串，最长 36 字符 |
+| `name` | `None` 或非空白字符串，最长 255 字符 |
+| `idempotency_key`、`operation_key` | 非空白字符串，最长 255 字符 |
+| `error` | 非空白字符串，最长 4000 字符 |
+| `payload`、`metadata`、`patch`、`result` 等映射参数 | 必须为 Mapping/dict；允许 `None` 的参数会按空映射处理 |
+| `NodeStatus`、`EdgeType` | 必须传入对应枚举类型，不能传任意字符串 |
+| `predecessors` | 必须为 list/tuple；同一列表中不能重复声明 predecessor ID |
+
+字符串校验会拒绝空字符串和纯空白字符串，也会拒绝超过字段长度上限的值。长度限制按 Python 字符串长度计算。
+
+重复关系使用两个不同的 SDK 异常表示，均可从顶层包导入：
+
+```python
+from agent_context import DuplicateEdgeError, DuplicatePredecessorError
+
+# 同一个 Run 中，完全相同的 source / target / edge_type 已存在
+try:
+    await run.tracker.add_edge(
+        source_node_id="node-a",
+        target_node_id="node-b",
+    )
+except DuplicateEdgeError:
+    # 按业务需要忽略、记录或返回冲突
+    pass
+
+# add_node(predecessors=...) 中重复出现同一个 predecessor ID
+try:
+    await run.tracker.add_node(
+        node_type="Aggregation",
+        predecessors=["node-a", "node-a"],
+    )
+except DuplicatePredecessorError:
+    # 修正输入中的重复 predecessor
+    raise
+```
+
+`DuplicateEdgeError` 和 `DuplicatePredecessorError` 都继承自 `ValueError`。并发请求同时创建相同 Edge 时，SDK 会在数据库唯一约束冲突后确认重复 Edge，并将该场景转换为 `DuplicateEdgeError`；如果完整 Edge 并不存在，则原始数据库完整性异常会继续抛出，不会把所有 `IntegrityError` 都误判为重复 Edge。
+
+## 16. 外部副作用对账
 
 ```python
 await run.tracker.start_operation(
@@ -345,7 +400,7 @@ await run.tracker.complete_operation(
 
 若外部操作成功后进程崩溃、完成记录尚未写入，恢复后需查询外部系统状态并 reconcile。SDK 不会自动重试或补偿。
 
-## 16. 部署和运维
+## 17. 部署和运维
 
 - 每个应用进程一个 Engine。
 - Migration 作为独立发布步骤执行，避免多实例启动竞争。
@@ -354,7 +409,7 @@ await run.tracker.complete_operation(
 - 长任务接入 heartbeat；外部副作用实现业务幂等和对账。
 - 明确轨迹字段白名单、脱敏规则、保留期限和访问控制。
 
-## 17. 常见问题
+## 18. 常见问题
 
 **initialize 会自动建表吗？** 不会，先执行 Alembic migration。
 

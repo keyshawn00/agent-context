@@ -11,7 +11,8 @@ from alembic import migration
 from alembic.autogenerate import compare_metadata
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from agent_context import ContextEngine, NodeStatus
+from agent_context import ContextEngine, NodeStatus, DuplicateEdgeError, DuplicatePredecessorError
+from agent_context.core.enums import EdgeType
 from agent_context.persistence.models import Base
 
 
@@ -499,7 +500,7 @@ async def test_navigator_filters_and_custom_events(tmp_path):
         assert events[0]["payload"] == {"rule": "read_only"}
         assert (await run.navigator.list_events(after_sequence=2))[0]["sequence"] == 3
         with pytest.raises(ValueError, match="Node not found"):
-            await run.tracker.record_event("BAD_EVENT", node_id=first["id"] + "x")
+            await run.tracker.record_event("BAD_EVENT", node_id="missing")
     finally:
         await engine.close()
 
@@ -937,5 +938,98 @@ async def test_explicit_run_terminal_transition_interrupts_running_nodes(tmp_pat
         assert saved_node["status"] == "INTERRUPTED"
         assert await run.navigator.list_nodes(status="RUNNING") == []
         assert (await run.navigator.get_trajectory())["events"][-1]["event_type"] == "RUN_CANCELLED"
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_recovery_isolates_one_run_failure(tmp_path):
+    engine = await make_engine(tmp_path, "stale-isolation.db")
+    try:
+        session = await engine.get_or_create_session(user_id="u1")
+        first = await session.start_run()
+        second = await session.start_run()
+        stale_now = datetime.now(timezone.utc) + timedelta(hours=1)
+        async with engine.database.session_factory() as db:
+            await db.execute(
+                text("UPDATE runs SET heartbeat_at = :stale"),
+                {"stale": stale_now - timedelta(hours=2)},
+            )
+            await db.execute(text(
+                f"CREATE TRIGGER fail_first_run_event BEFORE INSERT ON events "
+                f"WHEN NEW.run_id = '{first.id}' BEGIN SELECT RAISE(ABORT, 'forced run failure'); END;"
+            ))
+            await db.commit()
+
+        recovered = await engine.recover_stale_runs(stale_after=60, now=stale_now)
+        assert [item["run_id"] for item in recovered] == [second.id]
+        async with engine.database.session_factory() as db:
+            from agent_context.persistence.models import RunORM
+            first_row = await db.get(RunORM, first.id)
+            second_row = await db.get(RunORM, second.id)
+            assert first_row.status == "RUNNING"
+            assert second_row.status == "INTERRUPTED"
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_recovery_normalizes_naive_and_offset_datetimes_to_utc(tmp_path):
+    engine = await make_engine(tmp_path, "stale-timezones.db")
+    try:
+        session = await engine.get_or_create_session(user_id="u1")
+        run = await session.start_run()
+        naive_now = datetime(2026, 12, 25, 12, 0, 0)
+        async with engine.database.session_factory() as db:
+            await db.execute(
+                text("UPDATE runs SET heartbeat_at = :stale WHERE id = :run_id"),
+                {"stale": datetime(2026, 12, 25, 9, 0, 0), "run_id": run.id},
+            )
+            await db.commit()
+        recovered = await engine.recover_stale_runs(stale_after=60, now=naive_now)
+        assert len(recovered) == 1 and recovered[0]["run_id"] == run.id
+
+        with pytest.raises(ValueError, match="finite"):
+            await engine.recover_stale_runs(stale_after=float("inf"))
+        with pytest.raises(TypeError, match="number"):
+            await engine.recover_stale_runs(stale_after=True)
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_public_input_validation_and_duplicate_edges(tmp_path):
+    engine = await make_engine(tmp_path, "input-edge-validation.db")
+    try:
+        with pytest.raises(ValueError, match="user_id"):
+            await engine.get_or_create_session(user_id="   ")
+        with pytest.raises(ValueError, match="agent_id"):
+            await engine.get_or_create_session(user_id="u1", agent_id="x" * 101)
+
+        session = await engine.get_or_create_session(user_id="u1")
+        run = await session.start_run()
+        with pytest.raises(ValueError, match="node_type"):
+            await run.tracker.add_node(node_type=" ")
+        with pytest.raises(ValueError, match="name"):
+            await run.tracker.add_node(node_type="Task", name="x" * 256)
+
+        source = await run.tracker.add_node(node_type="Source")
+        target = await run.tracker.add_node(node_type="Target")
+        edge = await run.tracker.add_edge(
+            source_node_id=source["id"], target_node_id=target["id"]
+        )
+        before = await run.navigator.list_events()
+        with pytest.raises(DuplicateEdgeError):
+            await run.tracker.add_edge(
+                source_node_id=source["id"], target_node_id=target["id"]
+            )
+        after = await run.navigator.list_events()
+        assert len(after) == len(before)
+        with pytest.raises(DuplicatePredecessorError):
+            await run.tracker.add_node(
+                node_type="DuplicatePredecessors",
+                predecessors=[source["id"], source["id"]],
+            )
+        assert edge["source_node_id"] == source["id"]
     finally:
         await engine.close()
