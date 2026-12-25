@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-context"
+version = "0.5.0"
+description = "Async execution context and trajectory management for AI agents"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.7",
+  "sqlalchemy[asyncio]>=2.0",
+  "aiosqlite>=0.20",
+]
+
+[project.optional-dependencies]
+dev = [
+  "alembic>=1.13",
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+]
+postgres = [
+  "asyncpg>=0.29",
+]
+migrations = [
+  "alembic>=1.13",
+]
+integrations = [
+  "langgraph>=1.0,<2.0",
+  "langchain>=1.0,<2.0",
+  "sqlglot>=26,<30",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+agent_context = ["alembic.ini", "migrations/script.py.mako"]
