@@ -16,3 +16,6 @@ build/
 nl2sql_demo_workspace/
 .context/
 .memory/
+
+# pyvis local assets emitted to cwd by HTML rendering
+/lib/
