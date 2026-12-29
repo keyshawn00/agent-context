@@ -100,6 +100,14 @@
 - **全量 `pytest -q`：196 passed, 1 skipped。**
 - 阶段 6 待办：README/CHANGELOG 重写、wheel 打包校验（md/LICENSE/NOTICE 入包）、最终矩阵勾选。
 
+### 2026-12-29 — 阶段 6 完成，v1.0.0a0 抽取收尾
+
+- README 重写为 v1 定位/特性/安装/快速开始/NL2SQL 接入指引；CHANGELOG 记录 1.0.0a0 全部镜像能力与测试数，pre-1.0 指向 tag `v0.6.0`。
+- wheel 构建成功：`agent_context-1.0.0a0-py3-none-any.whl`，86 个条目；核验 `context_ir.py`、`fold_messages.md`、`planner/system.md`、`NL2SQLContextRecorder`、`context_reference_rewriter.py`、LICENSE、NOTICE 均入包。
+- 最终测试：**196 passed, 1 skipped**（skip = Flex YAML/厂商 MODEL 装配，范围外）。
+- 未做/范围外（上游保留，不阻塞 v1）：完整 FlexAgent 两轮 ST、`flex.nodes.planner.Planner` 专属 4 个测试、Flex YAML MODEL 配置测试、NL2SQL 六阶段 Agent 本体、REST/ConfigManager/LLM 厂商接入。
+- 待用户决定：是否 push 分支/tag、是否合并到 main 并发布 1.0.0a0/rc1；当前全部提交仅在本地。
+
 ## 备注
 
 - DataAgent 侧权威设计文档：`dataagent/docs/zh/design_doc/Context_Module_Design.md`（其中 RDB 表描述在上游代码未落地，勿作为已实现能力）。
