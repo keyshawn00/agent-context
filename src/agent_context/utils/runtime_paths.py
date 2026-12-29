@@ -386,8 +386,8 @@ def resolve_worker_memory_dir(
 
 
 def dataagent_package_root() -> Path:
-    """Return the installed DataAgent package directory."""
-    return Path(str(resources.files("dataagent"))).resolve()
+    """Return the installed package directory (mirrored name kept for parity)."""
+    return Path(str(resources.files("agent_context"))).resolve()
 
 
 def dataagent_package_path(*parts: str) -> Path:

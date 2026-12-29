@@ -71,6 +71,15 @@
 - **结果：`.venv-extract` 中 `pytest tests/ut/context -q` → 61 passed**；端到端冒烟通过（register/persist 生成 `Run0_Sub0.json` node-link；新 run `restore_previous_runs` 恢复 run 0，节点 `Query(query00000)/Action(action00000)/Response(response00000)`）。
 - 下一步：阶段 2（compression/message history 已部分随包，补 compression_utils、history_writer/agent_turn/pruner 与 14 个压缩测试）与 M1 接入件（LangGraph 装饰器、`examples/nl2sql_langgraph_agent/`、`docs/integration-nl2sql-agent.md`、录制器契约测试）。
 
+### 2026-12-29 — 旧版本清理 + 阶段 2 压缩链路完成
+
+- 清理仓库内旧版本遗留：删除旧 `.venv/`（约 118M）、`build/`、`.pytest_cache/`、v0.6 运行库 `agent_context.db`/`demo_sales.db`、残留根 `migrations/`、`__pycache__`；`git rm` 两份过时的 v0.6 中文手册（tag `v0.6.0` 与 main 历史仍可查）。
+- 镜像 `utils/compression_utils.py`、`core/flex/hooks/pruner.py`（解耦：移除 `cbb.runtime.Runtime`/`FlexState` 顶层依赖改为 `Any`；`get_context_for_flex_state` 改为可 monkeypatch 的延迟桥）、`utils/converter/ir_message_consumer.py`（pruner 的 IR candidate 依赖）。
+- 修复镜像点：`runtime_paths.dataagent_package_root()` 的包锚字符串 `resources.files("dataagent")` → `"agent_context"`（函数名按镜像保留）。
+- 镜像测试 `tests/ut/test_layered_context_compression.py`(5)、`tests/ut/test_compression_infer.py`(9)，**14 passed**；全量 **75 passed**（61 context + 14 compression）。
+- 待办 M1：`history_writer/agent_turn` 镜像、`record_message` 镜像、`integrations/langgraph_nl2sql.py`、`examples/nl2sql_langgraph_agent/`、`docs/integration-nl2sql-agent.md`、`tests/integrations/test_nl2sql_recorder_contract.py`。
+- 待用户确认：仓库**外** `D:/work/java/vs-projects/` 下的旧发布包（`Agent_Context_v0.5.0_*`、`agent-context-v0.5.0*.zip`、`agent-context-v0.6.0/`、`agent-context-v0.6.0*.zip`、`agent-context.zip`）是否删除（不在 git 内、不可逆，可从 GitHub releases 重新下载）；`dataagent-br_release_1230.zip` 属 dataagent 不动。
+
 ## 备注
 
 - DataAgent 侧权威设计文档：`dataagent/docs/zh/design_doc/Context_Module_Design.md`（其中 RDB 表描述在上游代码未落地，勿作为已实现能力）。

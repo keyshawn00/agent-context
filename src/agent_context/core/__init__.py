@@ -10,4 +10,4 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ============================================================================
-"""Core context subsystem (mirrors DataAgent ``dataagent.core`` layout)."""
+"""Core context subsystem (mirrors DataAgent ``agent_context.core`` layout)."""
