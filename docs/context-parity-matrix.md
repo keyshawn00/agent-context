@@ -78,7 +78,16 @@
 - 修复镜像点：`runtime_paths.dataagent_package_root()` 的包锚字符串 `resources.files("dataagent")` → `"agent_context"`（函数名按镜像保留）。
 - 镜像测试 `tests/ut/test_layered_context_compression.py`(5)、`tests/ut/test_compression_infer.py`(9)，**14 passed**；全量 **75 passed**（61 context + 14 compression）。
 - 待办 M1：`history_writer/agent_turn` 镜像、`record_message` 镜像、`integrations/langgraph_nl2sql.py`、`examples/nl2sql_langgraph_agent/`、`docs/integration-nl2sql-agent.md`、`tests/integrations/test_nl2sql_recorder_contract.py`。
-- 待用户确认：仓库**外** `D:/work/java/vs-projects/` 下的旧发布包（`Agent_Context_v0.5.0_*`、`agent-context-v0.5.0*.zip`、`agent-context-v0.6.0/`、`agent-context-v0.6.0*.zip`、`agent-context.zip`）是否删除（不在 git 内、不可逆，可从 GitHub releases 重新下载）；`dataagent-br_release_1230.zip` 属 dataagent 不动。
+- 待用户确认：仓库**外** `D:/work/java/vs-projects/` 下的旧发布包（`Agent_Context_v0.5.0_*`、`agent-context-v0.5.0*.zip`、`agent-context-v0.6.0/`、`agent-context-v0.6.0*.zip`、`agent-context.zip`）是否删除（不在 git 内、不可逆，可从 GitHub releases 重新下载）；`dataagent-br_release_1230.zip` 属 dataagent 不动。**用户 2026-12-29 指示：仓库外文件先不用管。**
+
+### 2026-12-29 — M1 接入交付完成（NL2SQL Agent 可接入）
+
+- 镜像 `utils/messages_utils.py`（`record_message`/消息工厂/`truncate_tool_result`，693 行）+ 其依赖 `utils/parsing_utils.py`；导入冒烟通过。
+- 新增 LangGraph 胶水 `integrations/langgraph_nl2sql.py`：`record_graph_stage(node_name, recorder=None)` 同步/异步节点装饰器，经 `_CURRENT_RECORDER` ContextVar 自动解析录制器，录制异常不阻断图。
+- 新增契约测试 `tests/integrations/test_nl2sql_recorder_contract.py`（3 用例）：成功路径 Query+4 阶段 Action(`triggers`)+Response(`has_response`) 共 6 节点、失败路径仍落盘且无 Response、装饰器自动录制；**全量 78 passed**。
+- 新增可运行参考 agent `examples/nl2sql_langgraph_agent/agent.py`（无 LLM，脚本化 perceptor/generator(错误 product)/validator/reflector 修复 product_name/validator/executor），实跑通过，产出 `nl2sql_demo_workspace/.context/Run0_Sub0.json`：9 节点（含 validator 两次 + reflector 修复环 + 富 `sql_trace`），边语义 `triggers/produces/has_response` 正确；产物目录已 gitignore。
+- 新增 `docs/integration-nl2sql-agent.md`：安装、5 分钟运行、命名对照表、生命周期接入（recorder bind/finish/reset、装饰器/显式记录、富 payload 约定、record_message）、多轮恢复、压缩、单机并发注意、验收清单。
+- M1 遗留小项：`core/flex/hooks/history_writer.py`/`agent_turn.py` 薄封装未镜像（文档当前直接用 `core/context/message_history.py` 的文件函数，能力不缺）；阶段 4（viz/runtime 作用域）、阶段 5（portraiter/reference/converter 剩余、planner 模板）未做。
 
 ## 备注
 

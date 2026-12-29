@@ -11,3 +11,8 @@ build/
 
 # Phase-1 extraction virtualenv
 .venv-extract/
+
+# agent-context v1 runtime workspaces / generated context artifacts
+nl2sql_demo_workspace/
+.context/
+.memory/
