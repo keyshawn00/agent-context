@@ -4,41 +4,55 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-context"
-version = "0.6.0"
-description = "Async execution context and trajectory management for AI agents"
+version = "1.0.0a0"
+description = "Agent context engineering toolkit: typed IR trajectory DAG, message history, layered compression and persistence (DataAgent context extraction)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 dependencies = [
-  "pydantic>=2.7",
-  "sqlalchemy[asyncio]>=2.0",
-  "aiosqlite>=0.20",
+  "networkx>=3.4",
+  "langchain-core>=1.0,<2",
+  "jinja2>=3.1",
+  "loguru>=0.7",
 ]
 
 [project.optional-dependencies]
+data = [
+  "pandas>=2.2",
+]
+viz = [
+  "pyvis>=0.3",
+]
+langgraph = [
+  "langgraph>=1.0,<2",
+]
 dev = [
-  "alembic>=1.13",
-  "pytest>=8.0",
+  "pytest>=8",
   "pytest-asyncio>=0.23",
+  "ruff>=0.6",
 ]
-postgres = [
-  "asyncpg>=0.29",
-]
-migrations = [
-  "alembic>=1.13",
-]
-integrations = [
-  "langgraph>=1.0,<2.0",
-  "langchain>=1.0,<2.0",
-  "sqlglot>=26,<30",
+all = [
+  "pandas>=2.2",
+  "pyvis>=0.3",
+  "langgraph>=1.0,<2",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+agent_context = [
+  "py.typed",
+  "core/managers/prompt_manager/templates/context/*.md",
+  "core/managers/prompt_manager/templates/planner/*.md",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
-[tool.setuptools.package-data]
-agent_context = ["alembic.ini", "migrations/script.py.mako"]
+[tool.ruff]
+line-length = 120
+target-version = "py311"

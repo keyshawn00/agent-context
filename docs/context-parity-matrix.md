@@ -1,0 +1,77 @@
+# Context 能力对等迁移矩阵（DataAgent → agent-context v1）
+
+> 命名原则：内部路径/文件/类/函数/测试 **1:1 镜像** DataAgent，仅根包前缀 `dataagent` → `agent_context`。
+> 分支：`release/1.0-context-engine`；旧 async DB/事件内核冻结于 git tag `v0.6.0`。
+> 状态：⬜ 未开始 / 🟡 进行中 / ✅ 完成并测试 / ➖ 本期 deferred（需在备注说明）。
+
+## M1 — NL2SQL Agent 接入最小可用（阶段 1–3，首要里程碑）
+
+| # | 能力 | 镜像目标路径（`src/agent_context/...`） | 规格测试（镜像到 `tests/...`） | 状态 |
+|---|---|---|---|---|
+| 1 | Context 门面 / ContextFactory 四元组 / Options | `core/context/context.py` | `ut/context/test_context_factory_lifecycle.py`、`test_agent_context_requirements.py` | ⬜ |
+| 1 | ContextState 状态袋 | `core/context/context_state.py` | （经上下文测试覆盖） | ⬜ |
+| 2 | 10 类 IR + NODE_REGISTRY + IRManager + history | `core/context/context_ir.py` | `ut/context/test_data_node_crud.py` | ⬜ |
+| 3 | TrajectoryEditor（注册/边推断/指针/修改双写） | `core/context/trajectory_editor.py` | `ut/context/test_context_trajectory.py` | ⬜ |
+| 4 | TrajectoryNavigator（剪枝/血缘/下一数据节点/复盘） | `core/context/trajectory_navigator.py` | `ut/context/test_context_trajectory.py` | ⬜ |
+| 4 | action-plan 匹配纯函数 | `core/context/util.py` | （随迁移） | ⬜ |
+| 5 | JSON 快照 / meta / 跨 run 恢复 + continues_to 桥 | `core/context/context_persistence.py` | `ut/context/test_context_persistence.py` | ⬜ |
+| 7 | 消息序列化 / 清洗 / 分轮统计 | `core/context/message_history.py` | `ut/context/test_message_history_usage.py`（32） | ⬜ |
+| 8 | 消息紧凑格式化 | `core/context/flex_context_formatting.py` | （压缩测试间接覆盖） | ⬜ |
+| 9 | Todo/Plan 队列 | `core/context/todolist_manager.py` | `ut/context/test_todolist.py` | ⬜ |
+| 10 | 文件/表格/hash/路径安全 | `core/context/utils_context_filesystem.py` | `ut/context/test_utils_context_filesystem.py` | ⬜ |
+| 12 | 双水位压缩 / 窗口选择 / LLM 折叠 | `utils/compression_utils.py` + `core/managers/prompt_manager/templates/context/fold_messages.md` | `ut/test_layered_context_compression.py`(5)、`ut/test_compression_infer.py`(9) | ⬜ |
+| 13 | 消息文件存储 / 审计流水 | `core/flex/hooks/history_writer.py` | （新增往返测试） | ⬜ |
+| 13 | 历史恢复 / 子 agent 隔离规则 | `core/flex/hooks/agent_turn.py` | （新增策略测试） | ⬜ |
+| 13 | pruner 核心 | `core/flex/hooks/pruner.py` | 压缩测试 | ⬜ |
+| 14 | Jinja2 PromptTemplate + 7 context 模板 | `core/managers/prompt_manager/template.py`、`templates/context/*.md` | 模板渲染快照测试 | ⬜ |
+| 15 | record_message / 消息工厂 / 工具结果截断 | `utils/messages_utils.py` | （新增 record_message 契约测试） | ⬜ |
+| 20a | NL2SQL 录制器（同名镜像） | `agents/nl2sql/context_recorder.py` | `integrations/test_nl2sql_recorder_contract.py` | ⬜ |
+| 20b | LangGraph 阶段适配胶水 | `integrations/langgraph_nl2sql.py`（新命名例外） | 契约测试 | ⬜ |
+| 20c | 参考 NL2SQL LangGraph agent + 接入文档 | `examples/nl2sql_langgraph_agent/`、`docs/integration-nl2sql-agent.md` | 干净 venv 按文档跑通 | ⬜ |
+
+## M2 — 完整上下文体验（阶段 4）
+
+| # | 能力 | 镜像目标路径 | 规格测试 | 状态 |
+|---|---|---|---|---|
+| 11 | pyvis DAG HTML 可视化 | `core/context/context_viz.py`、`core/context/utils_context_trajectory.py`（`viz` extra） | HTML smoke | ⬜ |
+| 19 | ContextVar 运行时作用域 | `core/framework_adapters/runtime/context.py` | 作用域测试 | ⬜ |
+| 19 | ToolExecutionContext 注入 | `actions/tools/context.py` | `ut/tools/test_tool_execution_context*.py` | ⬜ |
+| 6 | 异步 LLM 画像 / 失败状态推断 | `core/context/context_profiling.py` | fake LLM 测试 | ⬜ |
+
+## M3 — 记忆 / 指代 / 数据 IR（阶段 5，最重耦合，可 deferred）
+
+| # | 能力 | 镜像目标路径 | 规格测试 | 状态 |
+|---|---|---|---|---|
+| 16 | 用户/会话画像 + MEMORY.md | `core/flex/hooks/portraiter.py`、`memory_indexer.py` | `ut/flex/hooks/test_portraiter_disabled.py` | ⬜ |
+| 17 | 跨轮指代消解/query 改写 | `core/flex/hooks/context_reference_rewriter.py` | `ut/flex/hooks/test_context_reference_rewriter.py`(43)、`st/flex/test_context_reference_rewriter_two_turn.py`(2) | ⬜ |
+| 18 | 数据 IR 转换管道（`data` extra） | `utils/converter/result_ir_converter.py`、`ir_message_consumer.py`、`graph_summary.py`、`ir_converter_constants.py` | `ut/converter/test_result_ir_converter.py`、`test_ir_message_consumer.py` | ⬜ |
+| 14b | Planner 模板/通用装配 | `core/managers/prompt_manager/templates/planner/*.md`、`core/flex/utils/planner_prompt_builder.py` | `ut/test_planner_prompt_builder.py` | ⬜ |
+
+## 合规与发布
+
+- [ ] LICENSE（Apache-2.0）已复制
+- [ ] NOTICE 已写明 DataAgent 来源与移植目录
+- [ ] 每个复制文件保留 Apache 头
+- [ ] `.venv-extract` 独立环境安装成功
+- [ ] `pytest -q` 全绿（镜像规格测试集）
+- [ ] 黄金对照：同操作序列在 DataAgent 与新包产出规范化等价 `Run0_Sub0.json`
+- [ ] README / CHANGELOG / `docs/integration-nl2sql-agent.md` 完成
+- [ ] `python -m build` wheel 含 md 模板、LICENSE、NOTICE
+
+## 进度日志
+
+### 2026-12-29 — 阶段 0 + 阶段 1 核心镜像完成
+
+- 本地 annotated tag `v0.6.0` 冻结旧 async 事件存储线（未推送）；分支 `release/1.0-context-engine` 上移除 v0.6 源码/旧测试（git 历史与 tag 可恢复）。
+- 镜像 `dataagent/core/context/` 全部 14 个 .py 到 `src/agent_context/core/context/`，`dataagent.`→`agent_context.` 机械替换；文件名/类/函数/契约保持原名。
+- 补齐解耦层：`core/managers/llm_manager.py`（可注入 `set_default_llm`，未配置仅在真正调用 LLM 时报错）、`core/managers/action_manager.py` 类型桩、`core/utils/performance.py` no-op、`utils/log.py`(loguru)、`config/allow_paths.py` 等价函数、包 `__init__.py`。
+- 镜像依赖文件：`utils/runtime_paths.py`、`utils/constants.py`、`utils/env_utils.py`、`utils/converter/ir_converter_constants.py`、`core/managers/prompt_manager/{template.py,__init__.py,templates/}`。
+- 镜像 `agents/nl2sql/context_recorder.py`（同名 NL2SQL 录制器，M1 接入契约组件）。
+- 测试：镜像 `tests/ut/context/` 9 个文件 + `ut_data/`；`test_agent_context_requirements.py` 移除未使用的 `BaseNode` 死代码；`test_todolist.py` 用 YAML dict 鸭子类型替代 `ConfigManager`（仍测 `build_context_init_options`）。
+- **结果：`.venv-extract` 中 `pytest tests/ut/context -q` → 61 passed**；端到端冒烟通过（register/persist 生成 `Run0_Sub0.json` node-link；新 run `restore_previous_runs` 恢复 run 0，节点 `Query(query00000)/Action(action00000)/Response(response00000)`）。
+- 下一步：阶段 2（compression/message history 已部分随包，补 compression_utils、history_writer/agent_turn/pruner 与 14 个压缩测试）与 M1 接入件（LangGraph 装饰器、`examples/nl2sql_langgraph_agent/`、`docs/integration-nl2sql-agent.md`、录制器契约测试）。
+
+## 备注
+
+- DataAgent 侧权威设计文档：`dataagent/docs/zh/design_doc/Context_Module_Design.md`（其中 RDB 表描述在上游代码未落地，勿作为已实现能力）。
+- v0.6 async 事件存储（engine/tracker/navigator/checkpoint/Alembic/PG）不在 v1 主线；需要时从 tag `v0.6.0` cherry-pick 为可选后端。

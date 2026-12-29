@@ -8,3 +8,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Phase-1 extraction virtualenv
+.venv-extract/

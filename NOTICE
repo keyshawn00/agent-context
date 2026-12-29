@@ -1,0 +1,41 @@
+Agent Context (agent-context)
+Copyright 2026 agent-context contributors
+
+This product includes software derived from DataAgent ("datagallery-dataagent"),
+which is licensed under the Apache License, Version 2.0 (the "License").
+You may obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+The ported/derived portions originate from the DataAgent project and include
+code from the following upstream locations (the context subsystem extraction
+only -- NOT the entire DataAgent application or its agent runtime):
+
+    dataagent/core/context/
+    dataagent/core/managers/prompt_manager/template.py
+    dataagent/core/managers/prompt_manager/templates/context/
+    dataagent/core/managers/prompt_manager/templates/planner/
+    dataagent/core/flex/hooks/history_writer.py
+    dataagent/core/flex/hooks/agent_turn.py
+    dataagent/core/flex/hooks/pruner.py
+    dataagent/core/flex/hooks/portraiter.py
+    dataagent/core/flex/hooks/memory_indexer.py
+    dataagent/core/flex/hooks/context_reference_rewriter.py
+    dataagent/core/framework_adapters/runtime/context.py
+    dataagent/actions/tools/context.py
+    dataagent/utils/compression_utils.py
+    dataagent/utils/messages_utils.py
+    dataagent/utils/runtime_paths.py
+    dataagent/utils/parsing_utils.py
+    dataagent/utils/constants.py
+    dataagent/utils/converter/
+    dataagent/config/allow_paths.py
+    dataagent/agents/nl2sql/context_recorder.py (ported pattern/module)
+
+The original Apache License headers are preserved in each copied source file.
+Files newly written for agent-context carry the same Apache-2.0 header.
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
