@@ -89,6 +89,17 @@
 - 新增 `docs/integration-nl2sql-agent.md`：安装、5 分钟运行、命名对照表、生命周期接入（recorder bind/finish/reset、装饰器/显式记录、富 payload 约定、record_message）、多轮恢复、压缩、单机并发注意、验收清单。
 - M1 遗留小项：`core/flex/hooks/history_writer.py`/`agent_turn.py` 薄封装未镜像（文档当前直接用 `core/context/message_history.py` 的文件函数，能力不缺）；阶段 4（viz/runtime 作用域）、阶段 5（portraiter/reference/converter 剩余、planner 模板）未做。
 
+### 2026-12-29 — 阶段 5 完成（记忆 / 指代改写 / 数据 IR / Planner 装配镜像）
+
+- 镜像 `core/flex/hooks/portraiter.py`（解耦 cbb/FlexState 为 Any；`test_portraiter_disabled.py` 1 passed）、`memory_indexer.py`（导入冒烟）。
+- 镜像 `core/flex/hooks/context_reference_rewriter.py`（1163 行算法主体与全部类/函数名保留）+ 43 规格测试：新增兼容层 `core/workspace/catalog.py`（纯函数 `is_framework_internal_artifact_path` + 同名 markers）、`core/cbb/runtime.py`、`core/flex/workflow/state.py`、`core/flex/utils/context_from_state.py`、`core/flex/hooks/registry.py` + `utils/import_utils.py`。
+- Windows 粗时钟修复：`_build_candidate_sort_key` 同微秒平局时 recent 顺序用 `_ReverseNodeId` 按 node_id 倒序（固定宽度 label 等价最新优先），消除 `test_collect_candidates_*` 在 Windows 的时间戳碰撞 flaky；Linux 时间戳不同时行为不变。
+- 唯一 skip：`test_default_yaml_context_reference_rewriter_uses_actor_loop_llm` 属 Flex YAML/厂商 MODEL 装配（`flex_runtime_from_config` + `flex_default_configs.yaml`），在提取范围外，已在测试内注明，上游规格保留于 DataAgent。
+- 镜像 `utils/converter/result_ir_converter.py`、`graph_summary.py` 与 `tests/ut/converter/` 两个规格文件（**74 passed**）；镜像 `core/flex/utils/planner_prompt_builder.py` 与 planner 3 个 md（改写器测试在导入期使用 `_build_planner_system_and_user_messages`）；其专属 `tests/ut/test_planner_prompt_builder.py` 因 4 个用例依赖明确排除的 `core/flex/nodes/planner.Planner` 运行时节点，副本已移除（上游保留）。
+- 移除 `tests/st/flex/test_context_reference_rewriter_two_turn.py` 副本：依赖完整 `core/flex/agent.py FlexAgent`（排除的运行时）；两轮算法已由 42 个单测覆盖。
+- **全量 `pytest -q`：196 passed, 1 skipped。**
+- 阶段 6 待办：README/CHANGELOG 重写、wheel 打包校验（md/LICENSE/NOTICE 入包）、最终矩阵勾选。
+
 ## 备注
 
 - DataAgent 侧权威设计文档：`dataagent/docs/zh/design_doc/Context_Module_Design.md`（其中 RDB 表描述在上游代码未落地，勿作为已实现能力）。

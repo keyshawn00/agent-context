@@ -10,11 +10,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ============================================================================
-"""Minimal structural stand-ins for action-manager schema types.
+"""Structural runtime placeholder for mirrored hooks.
 
-The mirrored ``core/context/util.py`` only references these names under
-``TYPE_CHECKING``. They are provided as permissive placeholders so the import
-path exists without pulling in the DataAgent tool runtime.
+The context closure treats the Flex runtime as a duck-typed collaborator
+(``runtime.env``, ``runtime.llm(name)``, ``runtime.config_manager``). This
+``Runtime`` name is preserved for import/annotation compatibility; host apps
+may supply their own object.
 """
 
 from __future__ import annotations
@@ -22,12 +23,12 @@ from __future__ import annotations
 from typing import Any
 
 
-class ParameterSchema(dict):
-    """Permissive parameter schema placeholder (mapping-like)."""
+class Runtime:  # pragma: no cover - compatibility marker
+    """Permissive base marker; not instantiated by agent_context."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        for key, value in kwargs.items():
+            setattr(self, key, value)
 
 
-class ToolSchema(dict):
-    """Permissive tool schema placeholder (mapping-like)."""
-
-
-__all__ = ["ParameterSchema", "ToolSchema"]
+__all__ = ["Runtime"]
