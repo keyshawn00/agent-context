@@ -34,7 +34,7 @@
 
 - 镜像 DataAgent 规格测试并改写装配：context 61、compression 14、converter 74、
   reference rewriter 42（+1 个范围外 skip）、portraiter 1、viz smoke 1、NL2SQL 契约 3。
-- 总计 **196 passed, 1 skipped**（skip 为 Flex YAML/厂商 MODEL 装配，属提取范围外）。
+- 总计 **198 passed, 1 skipped**（skip 为 Flex YAML/厂商 MODEL 装配，属提取范围外；含审计阶段新增的 record_message/history_writer 回归测试）。
 
 ---
 

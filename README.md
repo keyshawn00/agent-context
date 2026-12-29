@@ -95,7 +95,7 @@ PYTHONUTF8=1 ./.venv-extract/Scripts/python examples/nl2sql_langgraph_agent/agen
 
 ```bash
 ./.venv-extract/Scripts/python -m pytest -q
-# 196 passed, 1 skipped（skip 为 DataAgent Flex YAML/厂商 MODEL 装配，属提取范围外）
+# 198 passed, 1 skipped（skip 为 DataAgent Flex YAML/厂商 MODEL 装配，属提取范围外）
 ```
 
 - 迁移进度与逐项来源：[docs/context-parity-matrix.md](docs/context-parity-matrix.md)
