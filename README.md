@@ -98,6 +98,7 @@ PYTHONUTF8=1 ./.venv-extract/Scripts/python examples/nl2sql_langgraph_agent/agen
 # 198 passed, 1 skipped（skip 为 DataAgent Flex YAML/厂商 MODEL 装配，属提取范围外）
 ```
 
+- **设计原理与架构详解：[docs/design.md](docs/design.md)**（领域模型、DAG/指针、持久化恢复、压缩算法、NL2SQL 接入、扩展指南）
 - 迁移进度与逐项来源：[docs/context-parity-matrix.md](docs/context-parity-matrix.md)
 - 测试文件名/用例名与 DataAgent 规格保持一致；少量装配改为 `tmp_path` + 显式 `ContextInitOptions`，
   不依赖 DataAgent 的 ConfigManager/Runtime。
