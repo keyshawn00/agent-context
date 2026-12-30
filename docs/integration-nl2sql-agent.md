@@ -19,12 +19,16 @@ python -m venv .venv
 ```
 
 核心依赖：`networkx`、`langchain-core`、`jinja2`、`loguru`；`langgraph`/`pandas`/`pyvis` 为 extras。
+`pandas` 采用惰性导入，仅读取表格或使用数据 IR 功能时需要 `data` extra。
 
 ## 2. 五分钟跑通参考 Agent
 
+从仓库根目录执行（使用已安装依赖的 Python 或虚拟环境解释器）：
+
 ```bash
-cd D:/work/java/vs-projects/agent-context
-PYTHONUTF8=1 ./.venv-extract/Scripts/python examples/nl2sql_langgraph_agent/agent.py
+PYTHONUTF8=1 python examples/nl2sql_langgraph_agent/agent.py
+# Windows Git Bash + 本仓库 .venv：
+# PYTHONUTF8=1 ./.venv/Scripts/python examples/nl2sql_langgraph_agent/agent.py
 ```
 
 产物：
@@ -78,16 +82,26 @@ recorder = NL2SQLContextRecorder.create(
     session_id=session_id,
     config={},
 )
+if recorder is None:              # 初始化失败会返回 None，不能继续 bind
+    raise RuntimeError("Failed to initialize NL2SQL context recorder")
+
 token = recorder.bind()           # 放入 ContextVar，装饰器/节点内即可取用
+final_state = None
+completed = False
 try:
     final_state = graph.invoke(initial_state, config=config)   # 或 await graph.ainvoke(...)
-    recorder.finish(final_state=final_state, completed=True)    # 写 Response(state["sql"]) + persist JSON
+    completed = True
 finally:
-    NL2SQLContextRecorder.reset(token)
+    try:
+        # 正常完成时写 Response(state["sql"])；异常/取消时 completed=False，
+        # 仅持久化已经记录的阶段 Action，不写 Response。
+        recorder.finish(final_state=final_state, completed=completed)
+    finally:
+        NL2SQLContextRecorder.reset(token)
 ```
 
-异常/取消路径同样在 `finally` 中调用 `recorder.finish(final_state=..., completed=False)`：
-已记录的阶段 Action 仍会 `persist_to_json()`，只是不写 Response。
+异常/取消路径也会经过 `finally`，因此已记录的阶段 Action 仍会 `persist_to_json()`。
+`finish()` 自身对录制/落盘异常只记日志，不会覆盖图调用的原始异常。
 
 ### 4.2 录制每个 LangGraph 阶段（二选一）
 
@@ -162,14 +176,28 @@ record_message(ctx, tool_message)   # ToolMessage -> 按 Action(tool_call_id) �
 ## 5. 多轮对话与历史恢复
 
 - 同一 `session_id` 多轮：`run_id` 递增（0、1、2…），每轮独立 `Context` 与 `Run{run_id}_Sub0.json`。
-- 新轮开始、注册 Query 之后调用一次（幂等，内部 `state.restored` 防重）：
+- 推荐在本轮 Query 注册之前显式恢复一次（幂等，内部 `state.restored` 防重）：
 
 ```python
-ctx.restore_previous_runs(user_id=user_id, session_id=session_id,
-                          current_run_id=run_id, sub_id=0)
+ctx = ContextFactory.get_context(
+    user_id=user_id,
+    session_id=session_id,
+    run_id=run_id,
+    sub_id=0,
+    options=options,          # 必须与首轮使用同一个 workspace/config
+)
+if run_id > 0:
+    ctx.restore_previous_runs(user_id=user_id, session_id=session_id,
+                              current_run_id=run_id, sub_id=0)
 ```
 
-它会读取历史 `Run*_Sub*.json` 重建 IR/图，并把上一轮 Response/叶子以 `continues_to` 边桥到本轮 Query。
+也可以不显式调用：`run_id > 0` 时，首次 `ctx.register_query()`（包括 `NL2SQLContextRecorder.create()`
+内部的调用）会先自动恢复历史，再分配新的 Query 编号。这样可避免当前轮与历史轮都生成
+`Query(query00000)` 而发生标签冲突。
+
+恢复会读取历史 `Run*_Sub*.json` 重建 IR/图；随后注册本轮 Query 时，会把上一轮 Response/叶子以
+`continues_to` 边桥接到本轮 Query。若在注册 Query 之后才显式调用 restore，由于自动恢复已经发生，
+重复调用会直接返回。
 消息级历史（喂给 LLM 的 LangChain 消息）使用 `agent_context.core.context.message_history` 的
 `read_messages_file/write_messages_file/serialize_message/sanitize_messages`（含孤儿 tool_call 清洗与
 token/耗时统计），文件约定为 `<workspace>/.memory/messages.json`。

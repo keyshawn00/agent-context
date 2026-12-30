@@ -45,9 +45,9 @@ pip install -e ".[langgraph,data]"     # 开发仓库内
 ```python
 from agent_context.core.context.context import ContextFactory, ContextInitOptions
 
+options = ContextInitOptions(workspace="./workspace", config={})
 ctx = ContextFactory.get_context(
-    user_id="u1", session_id="s1", run_id=0, sub_id=0,
-    options=ContextInitOptions(workspace="./workspace", config={}),
+    user_id="u1", session_id="s1", run_id=0, sub_id=0, options=options,
 )
 ctx.register_query(query="查询销售额最高的商品")
 ctx.register_node(
@@ -64,12 +64,19 @@ ctx.persist_to_json()
 # -> ./workspace/.context/Run0_Sub0.json
 ```
 
-下一轮（`run_id=1`）恢复历史：
+下一轮（`run_id=1`）恢复历史。注意复用同一个 `options.workspace`，否则会去默认的
+`~/.dataagent/<user>/<session>` 查找：
 
 ```python
-ctx1 = ContextFactory.get_context(user_id="u1", session_id="s1", run_id=1, sub_id=0)
+ctx1 = ContextFactory.get_context(
+    user_id="u1", session_id="s1", run_id=1, sub_id=0, options=options,
+)
 ctx1.restore_previous_runs(user_id="u1", session_id="s1", current_run_id=1, sub_id=0)
+ctx1.register_query(query="继续上一轮", additional_files=[])
 ```
+
+也可以省略显式 `restore_previous_runs`：`run_id > 0` 时，首次 `register_query` 会先自动恢复，
+再分配新的 Query 编号，避免与历史节点重名。
 
 读取轨迹 JSON：
 
@@ -87,15 +94,17 @@ graph = nx.node_link_graph(payload, edges="edges")
 无需 LLM Key 的参考实现：
 
 ```bash
-PYTHONUTF8=1 ./.venv-extract/Scripts/python examples/nl2sql_langgraph_agent/agent.py
+PYTHONUTF8=1 python examples/nl2sql_langgraph_agent/agent.py
+# Windows 已创建 .venv 时也可用：
+# PYTHONUTF8=1 ./.venv/Scripts/python examples/nl2sql_langgraph_agent/agent.py
 # 生成 nl2sql_demo_workspace/.context/Run0_Sub0.json（含 validator→reflector 修复环）
 ```
 
 ## 测试与能力对照
 
 ```bash
-./.venv-extract/Scripts/python -m pytest -q
-# 198 passed, 1 skipped（skip 为 DataAgent Flex YAML/厂商 MODEL 装配，属提取范围外）
+python -m pytest -q
+# 200 passed, 1 skipped（skip 为 DataAgent Flex YAML/厂商 MODEL 装配，属提取范围外）
 ```
 
 - **设计原理与架构详解：[docs/design.md](docs/design.md)**（领域模型、DAG/指针、持久化恢复、压缩算法、NL2SQL 接入、扩展指南）

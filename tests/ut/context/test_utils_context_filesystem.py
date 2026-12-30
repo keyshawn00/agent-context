@@ -12,6 +12,8 @@
 # ============================================================================
 import hashlib
 import inspect
+import subprocess
+import sys
 from pathlib import Path
 
 from agent_context.core.context import utils_context_filesystem as fs
@@ -46,3 +48,30 @@ def test_extract_file_paths_ignores_absolute_path_outside_workspace(tmp_path: Pa
     workspace.mkdir()
     result = fs.extract_file_paths_from_query(query=f"please read {secret}", roots=[workspace])
     assert result == {"Table": [], "File": []}
+
+
+def test_context_import_does_not_require_pandas():
+    """The optional data extra must not be needed just to import Context."""
+    code = """
+import builtins
+real_import = builtins.__import__
+
+def blocked_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if name == "pandas" or name.startswith("pandas."):
+        raise ModuleNotFoundError("pandas is blocked for this test", name="pandas")
+    return real_import(name, globals, locals, fromlist, level)
+
+builtins.__import__ = blocked_import
+from agent_context.core.context.context import ContextFactory
+assert ContextFactory.__name__ == "ContextFactory"
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr

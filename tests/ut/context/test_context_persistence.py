@@ -13,6 +13,7 @@
 import json
 
 import networkx as nx
+import pytest
 
 from agent_context.core.context.context import ContextFactory, ContextInitOptions
 
@@ -55,7 +56,8 @@ class TestContextPersistence:
         graph = nx.node_link_graph(data=data, edges="edges")
         assert graph.number_of_nodes() >= 2
 
-    def test_restore_previous_runs_from_trajectory_json(self, tmp_path) -> None:
+    @pytest.mark.parametrize("restore_before_query", [True, False])
+    def test_restore_previous_runs_from_trajectory_json(self, tmp_path, restore_before_query: bool) -> None:
         options = ContextInitOptions(workspace=tmp_path)
 
         run0 = ContextFactory.get_context(
@@ -66,6 +68,13 @@ class TestContextPersistence:
             options=options,
         )
         run0.register_query(query="turn 0", additional_files=[])
+        run0.register_node(
+            node_type="Response",
+            description="answer 0",
+            predecessor_node=list(run0.state.current_pt),
+            response="answer 0",
+            reasoning_content="",
+        )
         run0.persist_to_json()
         ContextFactory.clear_context()
 
@@ -76,12 +85,24 @@ class TestContextPersistence:
             sub_id=0,
             options=options,
         )
+        if restore_before_query:
+            run1.restore_previous_runs(user_id="u1", session_id="s1", current_run_id=1, sub_id=0)
+
+        # register_query auto-restores when necessary, so both call orders must
+        # allocate a fresh label and bridge the previous Response to this Query.
+        query_node = run1.register_query(query="turn 1", additional_files=[])
         run1.restore_previous_runs(user_id="u1", session_id="s1", current_run_id=1, sub_id=0)
 
+        assert query_node == "Query(query00001)"
+        assert run1.get_IR_from_node(graph_node_label=query_node).run_id == 1
         assert 0 in run1.get_all_historical_trajectories()
-        assert run1.get_all_historical_trajectories()[0].number_of_nodes() >= 1
+        assert run1.get_all_historical_trajectories()[0].number_of_nodes() == 2
+
         merged = run1.get_trajectory(trimmed=False)
-        assert any(str(n).startswith("Query(") for n in merged.nodes)
+        assert merged.number_of_nodes() == 3
+        edge = merged.get_edge_data("Response(response00000)", query_node)
+        assert edge is not None
+        assert edge["edge_type"] == "continues_to"
 
     def test_persist_to_json_uses_custom_context_dir(self, tmp_path) -> None:
         workspace = tmp_path / "ws"

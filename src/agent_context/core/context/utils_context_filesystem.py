@@ -14,12 +14,15 @@ import hashlib
 import re
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
 from loguru import logger
 
 from agent_context.utils.converter.ir_converter_constants import TABLE_FILE_EXTS
 from agent_context.utils.runtime_paths import is_resolved_within_any
+
+if TYPE_CHECKING:
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
 
 # 匹配形如 /tests/e2e/test_data_engineering_workflow.py:72-77 的引用，必须以 / 或者 ~ 开头，行号可选
 PATH_LIKE = re.compile(r'(?P<path>(?:/|~)[^\s\'"]+?\.[\w-]+)(?::\d+(?:-\d+)?)?')
@@ -80,9 +83,12 @@ def extract_file_paths_from_query(
     return {"Table": sorted(set(out_table_paths)), "File": sorted(set(out_file_paths))}
 
 
-def load_table(*, path: str, n_rows: int = -1) -> pd.DataFrame:
+def load_table(*, path: str, n_rows: int = -1) -> "pd.DataFrame":
     """
     Load table from path.
+
+    pandas is imported lazily so importing the core Context package does not
+    require the optional ``data`` extra.
 
     Args:
         path (str): path of the table, supported file types are .csv and .tsv.
@@ -91,15 +97,17 @@ def load_table(*, path: str, n_rows: int = -1) -> pd.DataFrame:
     Returns:
         pd.DataFrame, loaded table of top rows
     """
+    if not path.endswith((".csv", ".tsv")):
+        raise ValueError(f"Unsupported file type: {path}")
+
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
+
     if path.endswith(".csv"):
         df = pd.read_csv(path, keep_default_na=False, nrows=n_rows if n_rows >= 0 else None)
         return df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$")]
 
-    if path.endswith(".tsv"):
-        df = pd.read_csv(path, sep="\t", keep_default_na=False, nrows=n_rows if n_rows >= 0 else None)
-        return df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$")]
-
-    raise ValueError(f"Unsupported file type: {path}")
+    df = pd.read_csv(path, sep="\t", keep_default_na=False, nrows=n_rows if n_rows >= 0 else None)
+    return df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$")]
 
 
 def is_text_file(*, filepath: str, sample_size: int = 8192) -> bool:

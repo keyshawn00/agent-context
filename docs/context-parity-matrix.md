@@ -3,6 +3,9 @@
 > 命名原则：内部路径/文件/类/函数/测试 **1:1 镜像** DataAgent，仅根包前缀 `dataagent` → `agent_context`。
 > 分支：`release/1.0-context-engine`；旧 async DB/事件内核冻结于 git tag `v0.6.0`。
 > 状态：⬜ 未开始 / 🟡 进行中 / ✅ 完成并测试 / ➖ 本期 deferred（需在备注说明）。
+>
+> **注意（2026-12-30）**：下方表格是 M1 开始时的初始计划快照，未随各阶段完成情况逐项回填；
+> 判断当前交付状态请以“进度日志”、README、CHANGELOG 和实际测试为准。
 
 ## M1 — NL2SQL Agent 接入最小可用（阶段 1–3，首要里程碑）
 
@@ -107,6 +110,15 @@
 - 最终测试：**196 passed, 1 skipped**（skip = Flex YAML/厂商 MODEL 装配，范围外）。
 - 未做/范围外（上游保留，不阻塞 v1）：完整 FlexAgent 两轮 ST、`flex.nodes.planner.Planner` 专属 4 个测试、Flex YAML MODEL 配置测试、NL2SQL 六阶段 Agent 本体、REST/ConfigManager/LLM 厂商接入。
 - 待用户决定：是否 push 分支/tag、是否合并到 main 并发布 1.0.0a0/rc1；当前全部提交仅在本地。
+
+### 2026-12-30 — 恢复顺序与打包依赖修复
+
+- `register_query` 在 `run_id > 0` 且尚未 restore 时自动先恢复历史，避免 query-first 与历史
+  `Query(query00000)` 冲突；新增 query/restore 两种顺序的 `continues_to` 回归测试。
+- `pandas` 改为表格读取时惰性导入，核心安装不再因缺少 `data` extra 而无法导入 Context；
+  新增屏蔽 pandas 的导入测试。
+- 修正 README 跨轮示例漏传 workspace、接入指南异常路径 `finish()` 示例和本地虚拟环境路径。
+- 补齐 `py.typed`；全量 **200 passed, 1 skipped**。
 
 ## 备注
 

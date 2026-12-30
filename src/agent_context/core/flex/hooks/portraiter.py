@@ -27,16 +27,19 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from loguru import logger
 
-from typing import Any
 from agent_context.core.flex.hooks.agent_turn import is_job_workspace_subagent, is_subagent
 from agent_context.core.flex.hooks.history_writer import save_messages
 from agent_context.utils.constants import ENABLE_LLM_PORTRAIT
 from agent_context.utils.runtime_paths import resolve_flex_session_memory_dir, resolve_user_root
+
+if TYPE_CHECKING:
+    from agent_context.core.cbb.runtime import Runtime
+    from agent_context.core.flex.workflow.state import FlexState
 
 _MAX_MEMORY_TEXT_LENGTH = 2000
 _MAX_MEMORY_LIST_ITEMS = 20

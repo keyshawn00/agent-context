@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Context.register_query()` 在 `run_id > 0` 且尚未恢复历史时先自动恢复，再分配 Query label；
+  修复“先注册 Query、后 restore”导致当前轮与历史轮共用 `Query(query00000)`、IR 重复跳过且缺少
+  `continues_to` 桥接的问题。显式先 restore 的调用方式保持不变。
+- `pandas` 改为 `load_table()` 内惰性导入，只安装核心依赖也可导入 `Context`；表格读取和数据 IR
+  仍按需使用 `data` extra。
+- README 跨轮示例补齐同一个 `ContextInitOptions.workspace`，避免误读默认 `~/.dataagent` 目录；
+  接入指南统一恢复顺序，并修正异常/取消路径的 `finish()` 示例。
+- 补齐 `py.typed` 标记；清理 `portraiter` 的重复导入/缺失类型名和 LangGraph 胶水的未使用导入。
+
+### Tests
+
+- 新增两种 query/restore 顺序的 `continues_to` 回归测试，以及屏蔽 pandas 后的 Context 导入测试。
+- 全量 **200 passed, 1 skipped**。
+
 ## 1.0.0a0 — DataAgent context extraction rewrite (2026-12-29)
 
 定位切换：从 v0.6 的 async 执行轨迹事件存储，重写为 **DataAgent context 子系统的同名镜像抽取版**

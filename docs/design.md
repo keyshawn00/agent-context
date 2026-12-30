@@ -306,6 +306,10 @@ ToolMessage
 
 `restore_previous_runs(user_id, session_id, current_run_id, sub_id)`：
 
+> `run_id > 0` 时，首次 `Context.register_query()` 会在分配 Query label 前自动调用一次恢复。
+> 因此推荐显式“先 restore、后 register_query”，但“先 register_query、后 restore”也不会再让
+> 当前轮 Query 与历史 `Query(query00000)` 撞名。自动恢复同样受 `state.restored` 幂等保护。
+
 1. `state.restored` 为真则直接返回（幂等）；
 2. 对 `run_id in range(current_run_id)` 逐个读取 `Run{r}_Sub{s}.json`；
 3. 每个节点：优先用 attrs 的 `node_type`，缺失时从 `Type(label)` 名字反解；过滤不可传入 dataclass 的键后
@@ -549,7 +553,7 @@ class ContextInitOptions:
 
 ### 9.1 当前状态
 
-`pytest -q`：**198 passed, 1 skipped**（Windows / Python 3.12 验证）。
+`pytest -q`：**200 passed, 1 skipped**（Windows / Python 3.12 验证）。
 
 | 测试域 | 数量/说明 |
 |---|---|

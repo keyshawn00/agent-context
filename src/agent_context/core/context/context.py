@@ -345,6 +345,11 @@ class Context:
         """
         Register a query for the current context.
 
+        For ``run_id > 0``, previous runs are restored before allocating the
+        first Query label unless the caller already restored them. This keeps
+        node counters ahead of historical labels and avoids collisions such as
+        two different runs both using ``Query(query00000)``.
+
         Args:
             query (str): query to register
             additional_files (list[str]): additional files to register
@@ -352,6 +357,13 @@ class Context:
         Returns:
             Str, registered query nodes name in the form f"Query(query{sequence_number})"
         """
+        if self.state.run_id > 0 and not self.state.restored and self.state.initial_pt is None:
+            self.restore_previous_runs(
+                user_id=self.state.user_id,
+                session_id=self.state.session_id,
+                current_run_id=self.state.run_id,
+                sub_id=self.state.sub_id,
+            )
         return self._editor.register_query(query=query, additional_files=additional_files or [])
 
     def register_node(
